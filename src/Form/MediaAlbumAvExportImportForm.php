@@ -111,7 +111,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
         '#attributes' => ['id' => 'media-album-av-export-downloads'],
       ];
       $items = [];
-      $auto_urls = [];
+      $js_files = [];
       foreach ($downloads as $i => $download) {
         $url = $this->buildDownloadUrl($download['relative']);
         if ($url === NULL) {
@@ -124,23 +124,40 @@ class MediaAlbumAvExportImportForm extends FormBase {
           ];
           continue;
         }
+        $url_string = $url->toString();
         $link = Link::fromTextAndUrl($download['label'] . ' (' . $download['size'] . ')', $url)->toString();
         $items[] = [
           '#markup' => $link,
           '#allowed_tags' => ['a'],
         ];
-        $auto_urls[] = $url->toString();
-      }
-      // Téléchargement automatique : uniquement si les URLs ont pu être générées.
-      if (!empty($auto_urls) && !empty($downloads[0]['auto'])) {
-        $form['#attached']['drupalSettings']['mediaAlbumAvExportAutoDownload'] = [
-          'urls' => $auto_urls,
+        $js_files[] = [
+          'url' => $url_string,
+          'name' => $download['label'],
+          // Taille en octets pour la progression (le libellé formaté reste affiché).
+          'size' => $download['bytes'] ?? 0,
         ];
       }
-      $form['download']['links'] = [
-        '#theme' => 'item_list',
-        '#items' => $items,
-      ];
+      // Panneau de progression + pilotage JS (barres, débit, ETA).
+      if (!empty($js_files)) {
+        $form['download']['progress'] = [
+          '#type' => 'container',
+          '#attributes' => ['id' => 'media-album-av-download-progress'],
+        ];
+        $form['download']['progress']['panel'] = [
+          '#markup' => '<div class="media-album-av-dl-panel" hidden>'
+            . '<div class="media-album-av-dl-total"><strong>' . $this->t('Download progress') . '</strong> '
+            . '<span class="media-album-av-dl-total-label"></span></div>'
+            . '<div class="media-album-av-dl-total-bar"><div class="media-album-av-dl-total-fill"></div></div>'
+            . '<ol class="media-album-av-dl-files"></ol>'
+            . '</div>',
+          '#allowed_tags' => ['div', 'strong', 'span', 'ol', 'li'],
+        ];
+        $form['#attached']['drupalSettings']['mediaAlbumAvExportAutoDownload'] = [
+          'files' => $js_files,
+          'auto' => !empty($downloads[0]['auto']),
+          'probeUrl' => Url::fromRoute('media_album_av.export_probe')->toString(),
+        ];
+      }
       if (!empty($downloads[0]['multipart'])) {
         $form['download']['reassemble'] = [
           '#type' => 'html_tag',
@@ -164,14 +181,53 @@ class MediaAlbumAvExportImportForm extends FormBase {
       '#open' => TRUE,
     ];
 
-    $form['import']['archive'] = [
-      '#type' => 'managed_file',
-      '#title' => $this->t('Package archive (.zip)'),
-      '#upload_location' => 'temporary://album-import',
-      '#upload_validators' => [
-        'FileExtension' => ['extensions' => 'zip'],
+    $form['import']['archive_files'] = [
+      '#type' => 'file',
+      '#title' => $this->t('Package archive (.zip, or all .zip.partN for multi-part)'),
+      '#multiple' => TRUE,
+      '#attributes' => [
+        // Pas d'attribut accept restrictif : les parts multi-part
+        // (archive.zip.part1, .part2, ...) ont pour extension .partN et
+        // seraient masquées par accept=".zip". Le filtrage est fait côté
+        // JS (regex .zip / .zip.partN) + validation serveur stricte.
+        'id' => 'media-album-av-import-files',
       ],
-      '#description' => $this->t('Upload a package archive created by the export. It is extracted automatically.'),
+      '#description' => $this->t('Select the package archive created by the export. For a multi-part export, select ALL .zip.partN files at once. Upload is chunked (8 MB) with progress, speed and resume — no PHP upload size limit.'),
+    ];
+    // URIs finales (temporary://album-import/<token>/...) remplies par le JS.
+    $form['import']['uploaded_uris'] = [
+      '#type' => 'hidden',
+      '#attributes' => ['id' => 'media-album-av-import-uris'],
+      '#default_value' => '',
+    ];
+    $form['import']['upload_progress'] = [
+      '#type' => 'container',
+      '#attributes' => ['id' => 'media-album-av-upload-progress'],
+    ];
+    $form['import']['upload_progress']['panel'] = [
+      '#markup' => '<div class="media-album-av-dl-panel" hidden>'
+        . '<div class="media-album-av-dl-total"><strong>' . $this->t('Upload progress') . '</strong> '
+        . '<span class="media-album-av-ul-total-label"></span></div>'
+        . '<div class="media-album-av-dl-total-bar"><div class="media-album-av-ul-total-fill media-album-av-dl-total-fill"></div></div>'
+        . '<ol class="media-album-av-ul-files media-album-av-dl-files"></ol>'
+        . '</div>',
+      '#allowed_tags' => ['div', 'strong', 'span', 'ol', 'li'],
+    ];
+    $form['#attached']['drupalSettings']['mediaAlbumAvImportUpload'] = [
+      'statusUrl' => Url::fromRoute('media_album_av.export_upload_status')->toString(),
+      'uploadUrl' => Url::fromRoute('media_album_av.export_upload')->toString(),
+    ];
+    $form['#attached']['library'][] = 'media_album_av/export-upload';
+
+    $form['import']['staging_scheme'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Staging storage for upload'),
+      '#options' => [
+        'private' => $this->t('Private files (private://) — recommended for large archives (disk, quasi unlimited)'),
+        'temporary' => $this->t('Temporary files (temporary://) — /tmp, may be a small tmpfs'),
+      ],
+      '#default_value' => 'private',
+      '#description' => $this->t('Where uploaded parts, the reassembled archive and the extraction live. Use private for multi-GB imports.'),
     ];
 
     $form['import']['source'] = [
@@ -197,6 +253,10 @@ class MediaAlbumAvExportImportForm extends FormBase {
       '#type' => 'submit',
       '#value' => $this->t('Import album'),
       '#submit' => ['::importSubmit'],
+      // Verrouillé tant que l'upload chunké n'est pas terminé (le JS le
+      // déverrouille). Sécurité serveur dans importSubmit() : refuse si les
+      // URIs ne correspondent pas à des fichiers complets.
+      '#attributes' => ['id' => 'media-album-av-import-submit'],
     ];
 
     return $form;
@@ -323,6 +383,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
           'label' => basename($archive_uri),
           'basename' => preg_replace('/\.part\d+$/', '', basename($archive_uri)),
           'size' => format_size($size),
+          'bytes' => $size,
           'multipart' => $multipart,
           'auto' => $auto_download,
         ];
@@ -432,42 +493,131 @@ class MediaAlbumAvExportImportForm extends FormBase {
   public function importSubmit(array &$form, FormStateInterface $form_state) {
     // Note: fields are not #tree here, values arrive flat.
     $source = trim((string) $form_state->getValue('source'));
+
+    // Upload chunké (JS) : URIs finales en JSON dans le champ hidden.
+    $staging_scheme = MediaAlbumAvExportImport::resolveStagingScheme((string) $form_state->getValue('staging_scheme'));
+    $uploaded_uris = [];
+    $raw_uris = trim((string) $form_state->getValue('uploaded_uris'));
+    if ($raw_uris !== '') {
+      $decoded = json_decode($raw_uris, TRUE);
+      if (is_array($decoded)) {
+        // Confinement : uniquement <staging>://album-import/<token>/<name>.zip*.
+        foreach ($decoded as $uri) {
+          if (is_string($uri) && preg_match('#^(?:temporary|private)://album-import/[A-Za-z0-9_-]{8,64}/[^/]+\.zip(\.part\d+)?$#', $uri) && file_exists($uri)) {
+            $uploaded_uris[] = $uri;
+          }
+        }
+      }
+    }
+    // Compat : ancien managed_file 'archive' si encore présent.
     $archive_fids = $form_state->getValue('archive');
     $archive_fids = is_array($archive_fids) ? array_filter($archive_fids) : [];
-
     if (!empty($archive_fids)) {
-      $file = \Drupal::entityTypeManager()->getStorage('file')->load(reset($archive_fids));
-      if (!$file) {
-        $this->messenger()->addError($this->t('Uploaded archive not found.'));
-        return;
+      $files = \Drupal::entityTypeManager()->getStorage('file')->loadMultiple($archive_fids);
+      foreach ($files as $file) {
+        $uploaded_uris[] = $file->getFileUri();
       }
-      $source = $file->getFileUri();
     }
 
-    if ($source === '') {
-      $this->messenger()->addError($this->t('Upload a .zip archive or enter a package directory URI.'));
+    if (!empty($uploaded_uris)) {
+      // Un seul .zip complet : chaîne simple. Sinon (parts) : tableau pour
+      // réassemblage multi-part dans prepareImport().
+      $source = count($uploaded_uris) === 1 && substr($uploaded_uris[0], -4) === '.zip'
+        ? $uploaded_uris[0]
+        : $uploaded_uris;
+    }
+
+    if (empty($source)) {
+      $this->messenger()->addError($this->t('Upload a .zip archive (or all .zip.partN files) or enter a package directory URI.'));
       return;
     }
 
     $target_scheme = (string) $form_state->getValue('target_scheme');
-    $state = $this->exportImport->prepareImport($source);
-    if ($state === NULL) {
-      $this->messenger()->addError($this->t('Could not read the package (manifest.json missing or invalid).'));
-      return;
+
+    // Garde serveur : si des URIs uploadées sont déclarées, elles doivent
+    // exister ET être complètes (taille > 0). Sinon l'utilisateur a cliqué
+    // "Import album" avant la fin de l'upload (JS contourné / double-clic).
+    if (!empty($uploaded_uris)) {
+      foreach ($uploaded_uris as $uri) {
+        $real = \Drupal::service('file_system')->realpath($uri);
+        if (!$real || !is_file($real) || filesize($real) <= 0) {
+          $this->messenger()->addError($this->t('Upload is not finished yet (@file is incomplete). Wait for all progress bars to reach 100% before clicking Import album.', ['@file' => basename($uri)]));
+          return;
+        }
+      }
     }
 
-    $operations = [];
-    foreach (array_keys($state['manifest']['medias'] ?? []) as $index) {
-      $operations[] = [
-        [static::class, 'processImportMedia'],
-        [$state, $index, $target_scheme],
-      ];
+    // Diagnostic espace disque : l'assemblage + extraction d'un multi-Go
+    // nécessite ~3x la taille de l'archive sur le staging choisi. Si le
+    // staging est plein, le batch resterait bloqué sans message — d'où un
+    // refus explicite ici.
+    if (!empty($uploaded_uris)) {
+      $needed = 0;
+      foreach ($uploaded_uris as $uri) {
+        $real = \Drupal::service('file_system')->realpath($uri);
+        $needed += ($real && is_file($real)) ? filesize($real) : 0;
+      }
+      // Besoin estimé : parts + zip réassemblé + extraction ≈ 3x.
+      $needed *= 3;
+      $staging_real = \Drupal::service('file_system')->realpath($staging_scheme . '://');
+      $free = $staging_real ? @disk_free_space($staging_real) : FALSE;
+      if ($needed > 0 && $free !== FALSE && $free < $needed) {
+        $this->messenger()->addError($this->t('Not enough disk space for import on @scheme: need ~@need free, only @free available on @path. Free up space or switch staging storage. The upload itself is kept and can be resumed.', [
+          '@scheme' => $staging_scheme . '://',
+          '@need' => format_size($needed),
+          '@free' => format_size($free),
+          '@path' => $staging_real,
+        ]));
+        \Drupal::logger('media_album_av')->error('Import refused: need ~@need free on @scheme, only @free available.', [
+          '@need' => format_size($needed),
+          '@scheme' => $staging_scheme . '://',
+          '@free' => format_size($free),
+        ]);
+        return;
+      }
     }
-    $operations[] = [
-      [static::class, 'finishImport'],
-      [$state],
+
+    // Batch en 3 phases visibles : assemblage → extraction → import médias.
+    // prepareImport() (assemblage + extraction, potentiellement long pour
+    // plusieurs Go) devient UNE opération batch avec progression, au lieu
+    // d'un appel bloquant avant batch_set() qui figeait la page sans retour.
+    // Le watcher JS (page /batch) surveille le heartbeat via tempstore.
+    // Tous les dossiers de travail vivent sur le staging choisi (private
+    // par défaut : disque, pas le tmpfs limité de temporary://).
+    $watch_dir = is_array($source) ? $staging_scheme . '://album-import-parts-' . time() : (string) $source;
+    if (is_string($source) && preg_match('/\.zip\.part\d+$/', $source)) {
+      $watch_dir = preg_replace('/\.part\d+$/', '', $source);
+      $watch_dir = substr($watch_dir, 0, strrpos($watch_dir, '/'));
+    }
+    elseif (is_string($source) && substr($source, -4) === '.zip') {
+      $watch_dir = substr($source, 0, strrpos($source, '/'));
+    }
+    try {
+      \Drupal::service('tempstore.private')->get('media_album_av')->set('import_batch_watch', [
+        'dir' => $watch_dir,
+        'progress_url' => Url::fromRoute('media_album_av.export_import_progress')->toString(),
+        'started' => \Drupal::time()->getRequestTime(),
+      ]);
+    }
+    catch (\Exception $e) {
+    }
+    $operations = [
+      [
+        [static::class, 'assembleImportPackage'],
+        [$source, $staging_scheme],
+      ],
+      [
+        [static::class, 'extractImportPackage'],
+        [$staging_scheme, $target_scheme],
+      ],
     ];
 
+    // NOTE : tout l'import tient dans UN SEUL batch. L'opération d'extraction
+    // ajoute elle-même les opérations médias (processImportMedia +
+    // finishImport) via batch_get() — ajouter des opérations depuis le
+    // callback "finished" ne fonctionne PAS (le batch est déjà terminé, donc
+    // la phase médias ne s'exécutait jamais : aucun média, aucun node, aucun
+    // message → "l'import ne fait rien").
     batch_set([
       'title' => $this->t('Importing album package'),
       'operations' => $operations,
@@ -477,19 +627,170 @@ class MediaAlbumAvExportImportForm extends FormBase {
   }
 
   /**
+   * Batch operation: assembles uploaded parts into a single .zip.
+   *
+   * Reports progress (bytes written / expected) so a multi-GB reassembly
+   * shows activity instead of a frozen page.
+   */
+  public static function assembleImportPackage(string|array $source, string $staging_scheme, array &$context): void {
+    $service = \Drupal::service('media_album_av.export_import');
+    if (!isset($context['sandbox']['assemble'])) {
+      $context['sandbox']['assemble'] = ['started' => FALSE];
+      $context['results']['assemble_source'] = $source;
+    }
+    if (is_string($source) && substr($source, -4) === '.zip') {
+      // Pas d'assemblage nécessaire.
+      $context['results']['assembled'] = $source;
+      $context['finished'] = 1;
+      $context['message'] = t('Single archive, no reassembly needed.');
+      return;
+    }
+    // Déléguer au service : itératif (budget ~20 s par passage HTTP).
+    // 'IN_PROGRESS' = budget épuisé, le batch rappellera (sandbox persisté).
+    $assembled = $service->assembleWithProgress($source, $context, $staging_scheme);
+    if ($assembled === 'IN_PROGRESS') {
+      // Ne pas mettre finished=1 : le batch enchaîne un nouveau passage.
+      // $context['finished'] a déjà été fixé par combineWithProgress().
+      // $context['message'] contient le % courant.
+      return;
+    }
+    if ($assembled === NULL) {
+      // Échec : message d'erreur via finished callback.
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
+      return;
+    }
+    $context['results']['assembled'] = $assembled;
+    $context['finished'] = 1;
+    $context['message'] = t('Archive reassembled.');
+  }
+
+  /**
+   * Batch operation: extracts the assembled .zip with progress, then queues
+   * the media import operations into the SAME running batch.
+   */
+  public static function extractImportPackage(string $staging_scheme, string $target_scheme, array &$context): void {
+    if (!empty($context['results']['assemble_error'])) {
+      $context['finished'] = 1;
+      return;
+    }
+    $assembled = $context['results']['assembled'] ?? NULL;
+    if (!is_string($assembled)) {
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
+      return;
+    }
+    if (substr($assembled, -4) !== '.zip' && !preg_match('/\.zip\.part\d+$/', $assembled)) {
+      // Déjà un dossier extrait : construire l'état d'import tout de suite.
+      $service = \Drupal::service('media_album_av.export_import');
+      $state = $service->prepareImportFromDirectory($assembled);
+      if ($state === NULL) {
+        $context['results']['assemble_error'] = TRUE;
+        $context['finished'] = 1;
+        return;
+      }
+      self::queueMediaImportOperations($state, $target_scheme);
+      $context['results']['extracted'] = $assembled;
+      $context['finished'] = 1;
+      return;
+    }
+    $service = \Drupal::service('media_album_av.export_import');
+    $scheme = MediaAlbumAvExportImport::resolveStagingScheme($staging_scheme);
+    // IMPORTANT : dossier stable entre les passages du batch. Avec time() ici,
+    // chaque passage créait un NOUVEAU dossier vide pendant que le sandbox
+    // disait "done=20" → seuls les 20 derniers fichiers survivaient dans le
+    // dernier dossier (130 médias manquants, errors: 130).
+    if (empty($context['sandbox']['extract_dir'])) {
+      $context['sandbox']['extract_dir'] = $scheme . '://album-import-' . time();
+    }
+    $extract_dir = $context['sandbox']['extract_dir'];
+    $ok = $service->extractWithProgress($assembled, $extract_dir, $context);
+    if (!$ok) {
+      // Extraction pas encore finie (nouveau passage batch) ou échec.
+      // extractWithProgress() retourne FALSE dans les deux cas : on distingue
+      // via $context['finished'] (< 1 = encore du travail → on revient).
+      if (($context['finished'] ?? 1) < 1) {
+        return;
+      }
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
+      return;
+    }
+    // Extraction terminée : préparer l'état et enfiler les médias.
+    $state = $service->prepareImportFromDirectory($extract_dir);
+    if ($state === NULL) {
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
+      return;
+    }
+    self::queueMediaImportOperations($state, $target_scheme);
+    $context['results']['extracted'] = $extract_dir;
+    $context['finished'] = 1;
+    $context['message'] = t('Archive extracted.');
+  }
+
+  /**
+   * Appends the media import operations to the currently running batch.
+   *
+   * IMPORTANT : on ne passe JAMAIS $state (manifest complet, potentiellement
+   * plusieurs Mo) en argument des opérations : le batch sérialise TOUTES les
+   * opérations dans la table batch, et avec N médias × taille du manifest on
+   * dépasse max_allowed_packet → "MySQL server has gone away" au milieu de
+   * l'import. On ne passe que le dossier extrait + l'index ; chaque opération
+   * recharge le manifest depuis le disque (léger, mis en cache par l'OS).
+   */
+  protected static function queueMediaImportOperations(array $state, string $target_scheme): void {
+    $batch = &batch_get();
+    if (!isset($batch['sets']) || empty($batch['sets'])) {
+      return;
+    }
+    // batch_get() indexe par id de set ; le set courant est le dernier.
+    end($batch['sets']);
+    $id = key($batch['sets']);
+    // ATTENTION : au moment où cette opération tourne, les opérations du set
+    // ont DÉJÀ été copiées dans la file (queue drupal_batch:<id>:<set>) par
+    // _batch_populate_queue() et $batch['sets'][$id]['operations'] n'existe
+    // plus. Ajouter à ce tableau ne fait donc RIEN (batch terminé avec
+    // medias: 0). Il faut créer les items directement dans la file.
+    $queue = _batch_queue($batch['sets'][$id]);
+    if (!$queue) {
+      return;
+    }
+    $extract_dir = $state['source'];
+    $count = count($state['manifest']['medias'] ?? []);
+    for ($index = 0; $index < $count; $index++) {
+      $queue->createItem([
+        [static::class, 'processImportMedia'],
+        [$extract_dir, $index, $target_scheme],
+      ]);
+    }
+    $queue->createItem([
+      [static::class, 'finishImport'],
+      [$extract_dir],
+    ]);
+    // Mettre à jour les compteurs du set pour que la barre de progression
+    // et la boucle de traitement prennent en compte les nouvelles opérations.
+    $batch['sets'][$id]['count'] += $count + 1;
+    $batch['sets'][$id]['total'] += $count + 1;
+  }
+
+  /**
    * Batch operation: imports a single media entry.
    */
-  public static function processImportMedia(array $state, int $index, string $target_scheme, array &$context): void {
+  public static function processImportMedia(string $extract_dir, int $index, string $target_scheme, array &$context): void {
     $service = \Drupal::service('media_album_av.export_import');
-    if (!isset($context['results']['state'])) {
-      $context['results']['state'] = $state;
-      $context['results']['stats'] = ['medias' => 0, 'files' => 0, 'errors' => $state['errors']];
-      $context['results']['terms'] = count($state['manifest']['terms'] ?? []);
+    if (!isset($context['results']['stats'])) {
+      $context['results']['stats'] = ['medias' => 0, 'files' => 0, 'errors' => 0];
+      $context['results']['terms'] = 0;
+      $context['results']['mid_map'] = [];
     }
 
-    $result = $service->importSingleMedia($context['results']['state'], $index, $target_scheme);
-    foreach ($result as $key => $value) {
-      $context['results']['stats'][$key] += $value;
+    $result = $service->importSingleMediaFromDir($extract_dir, $index, $target_scheme, $context['results']['mid_map']);
+    foreach (['medias', 'files', 'errors'] as $key) {
+      $context['results']['stats'][$key] += $result[$key] ?? 0;
+    }
+    if (isset($result['terms'])) {
+      $context['results']['terms'] = $result['terms'];
     }
     $context['message'] = t('Imported media entry @index.', ['@index' => $index + 1]);
   }
@@ -497,12 +798,11 @@ class MediaAlbumAvExportImportForm extends FormBase {
   /**
    * Batch operation: recreates the album node.
    */
-  public static function finishImport(array $state, array &$context): void {
+  public static function finishImport(string $extract_dir, array &$context): void {
     $service = \Drupal::service('media_album_av.export_import');
-    if (isset($context['results']['state'])) {
-      $state = $context['results']['state'];
-    }
-    $final = $service->finalizeImport($state);
+    $mid_map = $context['results']['mid_map'] ?? [];
+    unset($context['results']['mid_map']);
+    $final = $service->finalizeImportFromDir($extract_dir, $mid_map);
     $context['results']['nid'] = $final['nid'];
     $context['results']['stats']['errors'] += $final['errors'];
   }
@@ -511,6 +811,10 @@ class MediaAlbumAvExportImportForm extends FormBase {
    * Batch finished callback for import.
    */
   public static function finishedImport(bool $success, array $results, array $operations): void {
+    if (!$success || !empty($results['assemble_error'])) {
+      \Drupal::messenger()->addError(t('Could not read the package (reassembly or extraction failed, or manifest.json missing/invalid). Check the logs.'));
+      return;
+    }
     $stats = $results['stats'] ?? ['medias' => 0, 'files' => 0, 'errors' => 0];
     if ($success) {
       \Drupal::messenger()->addStatus(t(

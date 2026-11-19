@@ -84,3 +84,31 @@ media_album_av.export_download:
     _title: 'Download album export'
   requirements:
     _permission: 'media_album_av.export_import'
+media_album_av.export_probe:
+  path: '/admin/content/media-album-av/export-probe'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ExportDownloadController::probe'
+    _title: 'Export archive info'
+  requirements:
+    _permission: 'media_album_av.export_import'
+media_album_av.export_upload_status:
+  path: '/admin/content/media-album-av/export-upload-status'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ExportUploadController::status'
+    _title: 'Upload status'
+  requirements:
+    _permission: 'media_album_av.export_import'
+media_album_av.export_upload:
+  path: '/admin/content/media-album-av/export-upload'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ExportUploadController::upload'
+    _title: 'Upload chunk'
+  requirements:
+    _permission: 'media_album_av.export_import'
+media_album_av.export_import_progress:
+  path: '/admin/content/media-album-av/export-import-progress'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ExportUploadController::importProgress'
+    _title: 'Import progress'
+  requirements:
+    _permission: 'media_album_av.export_import'

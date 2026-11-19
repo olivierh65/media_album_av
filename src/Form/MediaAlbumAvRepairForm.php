@@ -2,7 +2,7 @@
 
 namespace Drupal\media_album_av\Form;
 
-use Drupal\media\Entity\Media;
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\media_album_av\Service\MediaAlbumAvDerivativesMaintenance;
@@ -10,7 +10,7 @@ use Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- *
+ * Integrity check / repair form.
  */
 class MediaAlbumAvRepairForm extends FormBase {
 
@@ -45,69 +45,134 @@ class MediaAlbumAvRepairForm extends FormBase {
   public function buildForm(array $form, FormStateInterface $form_state) {
     $issues = $this->checker->check();
 
+    $form['#attached']['library'][] = 'media_album_av/album_check';
+
     if (!$issues) {
       $form['status'] = [
-        '#markup' => '<p><strong>✅ Aucun problème détecté.</strong></p>',
+        '#markup' => '<p class="media-album-av-summary"><strong>✅ Aucun problème détecté.</strong></p>',
       ];
     }
+    else {
+      $problem_labels = [
+        'broken_reference' => $this->t('Broken reference (media missing)'),
+        'no_file' => $this->t('Media without file'),
+        'missing_file' => $this->t('Missing file'),
+      ];
 
-    if ($issues) {
       $options = [];
       $rows = [];
+      $totals = [
+        'broken' => 0,
+        'no_file' => 0,
+        'missing_files' => 0,
+      ];
+
+      $date_formatter = \Drupal::service('date.formatter');
 
       foreach ($issues as $nid => $data) {
-        $options[$nid] = sprintf(
-          '%s (NID %d) – %d media manquant(s)',
-          $data['title'],
-          $nid,
-          count($data['broken'])
-        );
+        $broken_count = count($data['broken']);
+        $no_file_count = count($data['no_file']);
+        $missing_count = count($data['missing_files']);
 
-        // Build detailed table rows for each broken media.
-        foreach ($data['broken'] as $media_id) {
-          $media = Media::load($media_id);
-          $modified_date = $media ? \Drupal::service('date.formatter')->format(
-            $media->getChangedTime(),
-            'short'
-          ) : $this->t('N/A');
-          $media_name = $media ? $media->label() : $this->t('Unknown');
+        $totals['broken'] += $broken_count;
+        $totals['no_file'] += $no_file_count;
+        $totals['missing_files'] += $missing_count;
+
+        $options[$nid] = $this->t('@title (NID @nid) – @broken broken reference(s), @nofile media without file, @missing media with missing file(s)', [
+          '@title' => $data['title'],
+          '@nid' => $nid,
+          '@broken' => $broken_count,
+          '@nofile' => $no_file_count,
+          '@missing' => $missing_count,
+        ]);
+
+        foreach ($data['items'] as $item) {
+          $changed = $item['changed'] ? $date_formatter->format($item['changed'], 'short') : $this->t('N/A');
+          $file_cell = '';
+          if ($item['file_name'] || $item['file_uri']) {
+            $tip = $this->t('File path: @uri', ['@uri' => $item['file_uri']]);
+            $file_cell = '<span class="media-album-av-tip" title="' . $tip . '">'
+              . Html::escape($item['file_name']) . '</span>';
+            if ($item['file_size']) {
+              $file_cell .= ' <small>(' . Html::escape($item['file_size']) . ')</small>';
+            }
+            $file_cell .= '<br><small class="media-album-av-path">' . Html::escape($item['file_uri']) . '</small>';
+          }
+
+          $media_name = $item['media_name'];
+          if ($item['media_path']) {
+            $tip = $this->t('Media path: @path', ['@path' => $item['media_path']]);
+            $media_name = '<span class="media-album-av-tip" title="' . $tip . '">'
+              . Html::escape($item['media_name']) . '</span>';
+          }
+          else {
+            $media_name = Html::escape($item['media_name']);
+          }
 
           $rows[] = [
             'album' => $data['title'],
-            'media_id' => $media_id,
-            'media_name' => $media_name,
-            'modified' => $modified_date,
+            'media_id' => $item['media_id'],
+            'media_name' => [
+              'data' => ['#markup' => $media_name],
+            ],
+            'media_path' => [
+              'data' => ['#markup' => '<small class="media-album-av-path">' . Html::escape($item['media_path'] ?: '-') . '</small>'],
+            ],
+            'problem' => $problem_labels[$item['problem']] ?? $item['problem'],
+            'file' => [
+              'data' => ['#markup' => $file_cell ?: '-'],
+            ],
+            'changed' => $changed,
           ];
         }
       }
 
+      $form['summary'] = [
+        '#markup' => '<p class="media-album-av-summary has-issues">'
+          . $this->t('@albums album(s) with issues, @broken broken reference(s), @nofile media without file, @missing media with missing file(s).', [
+            '@albums' => count($issues),
+            '@broken' => $totals['broken'],
+            '@nofile' => $totals['no_file'],
+            '@missing' => $totals['missing_files'],
+          ])
+          . '</p>',
+      ];
+
       $form['albums'] = [
         '#type' => 'checkboxes',
-        '#title' => $this->t('Albums with broken references'),
+        '#title' => $this->t('Albums to repair'),
         '#options' => $options,
         '#default_value' => array_keys($options),
       ];
 
-      // Add detailed table of broken media.
-      if (!empty($rows)) {
-        $form['broken_media'] = [
-          '#type' => 'details',
-          '#title' => $this->t('Detailed list of broken media'),
-          '#open' => TRUE,
-        ];
+      $form['remove_missing_files'] = [
+        '#type' => 'checkbox',
+        '#title' => $this->t('Also remove media whose file is missing'),
+        '#default_value' => FALSE,
+        '#description' => $this->t('Only references are removed from the album; the media entities themselves are kept. Leave unchecked to only remove broken media references.'),
+      ];
 
-        $form['broken_media']['table'] = [
-          '#type' => 'table',
-          '#header' => [
-            'album' => $this->t('Album'),
-            'media_id' => $this->t('Media ID'),
-            'media_name' => $this->t('Media Name'),
-            'modified' => $this->t('Last Modified'),
-          ],
-          '#rows' => $rows,
-          '#empty' => $this->t('No broken media found.'),
-        ];
-      }
+      $form['broken_media'] = [
+        '#type' => 'details',
+        '#title' => $this->t('Detailed list of issues'),
+        '#open' => TRUE,
+      ];
+
+      $form['broken_media']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'album' => $this->t('Album'),
+          'media_id' => $this->t('Media ID'),
+          'media_name' => $this->t('Media Name'),
+          'media_path' => $this->t('Media path'),
+          'problem' => $this->t('Problem'),
+          'file' => $this->t('File'),
+          'changed' => $this->t('Last Modified'),
+        ],
+        '#rows' => $rows,
+        '#empty' => $this->t('No issue found.'),
+        '#attributes' => ['class' => ['media-album-av-check-table']],
+      ];
     }
 
     $form['derivatives'] = [
@@ -155,14 +220,26 @@ class MediaAlbumAvRepairForm extends FormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $selected = array_filter($form_state->getValue('albums'));
-    $count = $this->checker->repair($selected);
+    $remove_missing = (bool) $form_state->getValue('remove_missing_files');
+    $stats = $this->checker->repair($selected, $remove_missing);
 
     $this->messenger()->addStatus(
-      $this->t('Removed @count broken media references.', ['@count' => $count])
+      $this->t('Removed @total reference(s) in @albums album(s): @broken broken reference(s), @missing reference(s) to media with missing file(s).', [
+        '@total' => $stats['total'],
+        '@albums' => $stats['albums'],
+        '@broken' => $stats['broken'],
+        '@missing' => $stats['missing'],
+      ])
     );
 
     \Drupal::logger('media_album_av')->warning(
-      'Removed @count broken media references', ['@count' => $count]
+      'Repaired album references: total=@total broken=@broken missing=@missing albums=@albums',
+      [
+        '@total' => $stats['total'],
+        '@broken' => $stats['broken'],
+        '@missing' => $stats['missing'],
+        '@albums' => $stats['albums'],
+      ]
     );
 
     $form_state->setRedirect('<current>');

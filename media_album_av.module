@@ -12,6 +12,57 @@ use Drupal\views\ViewExecutable;
 use Drupal\views\Plugin\views\query\QueryPluginBase;
 
 /**
+ * Implements hook_form_alter().
+ *
+ * Overrides the upload destination of the media_directories_ui add forms when
+ * an album context is present, so files land directly on the album's scheme
+ * and directory tree instead of the field's global uri_scheme.
+ */
+function media_album_av_form_alter(&$form, FormStateInterface $form_state, $form_id) {
+  if ($form_id !== 'media_directories_add_form' && $form_id !== 'media_directories_combined_upload_form') {
+    return;
+  }
+  $album_id = media_album_av_current_album_context();
+  if ($album_id === NULL) {
+    return;
+  }
+  media_album_av_override_upload_destination($form, $album_id);
+}
+
+/**
+ * Rewrites the #upload_location of managed_file elements in a form.
+ */
+function media_album_av_override_upload_destination(array &$form, int $album_id): void {
+  $policy = \Drupal::service('media_album_av_common.album_storage_resolver')->resolve($album_id);
+  $scheme = $policy['scheme'];
+
+  $directory_path = '';
+  if (!empty($policy['directory_tid']) && \Drupal::moduleHandler()->moduleExists('media_directories')) {
+    $directory_path = trim((string) \Drupal::service('media_album_av_common.directory_service')->buildDirectoryPathFromTerm((int) $policy['directory_tid']), '/');
+  }
+
+  $destination = $scheme . '://' . ($directory_path !== '' ? $directory_path . '/' : '');
+  $destination = rtrim($destination, '/');
+
+  $walker = function (&$element) use ($destination, &$walker) {
+    if (is_array($element) && ($element['#type'] ?? NULL) === 'managed_file' && !empty($element['#upload_location'])) {
+      $element['#upload_location'] = $destination;
+    }
+    if (is_array($element)) {
+      foreach ($element as $key => &$child) {
+        if (is_string($key) && str_starts_with($key, '#')) {
+          continue;
+        }
+        if (is_array($child)) {
+          $walker($child);
+        }
+      }
+    }
+  };
+  $walker($form);
+}
+
+/**
  * Implements hook_form_entity_browser_media_directories_modal_form_alter().
  *
  * Opens the "Select media" browser on the album directory instead of the
@@ -30,6 +81,15 @@ function media_album_av_form_entity_browser_media_directories_modal_form_alter(&
   if (isset($form['widget']['browser']['active_directory'])) {
     $form['widget']['browser']['active_directory']['#default_value'] = $directory_id;
     $form['widget']['browser']['active_directory']['#value'] = $directory_id;
+  }
+
+  // Carry the album context into the browser so uploads started from it
+  // (media add forms) can store files on the album's scheme/directory.
+  $node = \Drupal::routeMatch()->getParameter('node');
+  if ($node instanceof NodeInterface && (int) $node->id() > 0) {
+    $form['#attached']['drupalSettings']['media_album_av'] = [
+      'album_id' => (int) $node->id(),
+    ];
   }
 }
 
@@ -53,6 +113,38 @@ function media_album_av_get_browser_initial_directory(): ?int {
   }
 
   return NULL;
+}
+
+/**
+ * Implements hook_page_attachments().
+ *
+ * Injects the import-batch progress watcher on /batch pages: the batch runs
+ * on a different page than the form, so the work dir + progress URL transit
+ * via tempstore (set by importSubmit()).
+ */
+function media_album_av_page_attachments(array &$attachments) {
+  $route = \Drupal::routeMatch()->getRouteName();
+  if ($route !== 'system.batch_page' && $route !== 'system.batch_page.json') {
+    return;
+  }
+  try {
+    $info = \Drupal::service('tempstore.private')->get('media_album_av')->get('import_batch_watch');
+  }
+  catch (\Exception $e) {
+    return;
+  }
+  if (empty($info['dir']) || empty($info['progress_url'])) {
+    return;
+  }
+  // N'afficher que pendant les 30 min suivant le lancement.
+  if (\Drupal::time()->getRequestTime() - ($info['started'] ?? 0) > 1800) {
+    return;
+  }
+  $attachments['#attached']['library'][] = 'media_album_av/export-upload';
+  $attachments['#attached']['drupalSettings']['mediaAlbumAvImportBatch'] = [
+    'dir' => $info['dir'],
+    'progressUrl' => $info['progress_url'],
+  ];
 }
 
 /**
@@ -122,6 +214,103 @@ function media_album_av_entity_presave(EntityInterface $entity) {
     media_album_av_assign_album_directory($entity);
     media_album_av_sync_authors($entity);
   }
+}
+
+/**
+ * Implements hook_entity_insert().
+ *
+ * Relocates freshly uploaded media files to the album's storage scheme and
+ * directory when the upload happened in an album context (album_id carried
+ * by the request). Covers every upload UI that does not know the album:
+ * media library add forms, media_directories_ui upload forms, etc.
+ *
+ * The media_directories module already assigns the active browser directory
+ * to the media 'directory' field; this hook only fixes the physical file
+ * location (scheme + directory tree) so it matches the album policy.
+ */
+function media_album_av_entity_insert(EntityInterface $entity) {
+  if (!$entity instanceof \Drupal\media\MediaInterface) {
+    return;
+  }
+  $album_id = media_album_av_current_album_context();
+  if ($album_id === NULL) {
+    return;
+  }
+  media_album_av_relocate_media_to_album($entity, $album_id);
+}
+
+/**
+ * Reads the album context from the current request.
+ *
+ * @return int|null
+ *   The album node id, or NULL when the request carries none.
+ */
+function media_album_av_current_album_context(): ?int {
+  try {
+    $request = \Drupal::request();
+  }
+  catch (\Exception $e) {
+    return NULL;
+  }
+  $value = $request->query->get('album_id') ?? $request->request->get('album_id');
+  return is_numeric($value) && (int) $value > 0 ? (int) $value : NULL;
+}
+
+/**
+ * Moves a new media's source file to the album's storage location.
+ *
+ * No-op when the file already lives on the album scheme, when the media has
+ * no source file yet, or when the album cannot be resolved.
+ */
+function media_album_av_relocate_media_to_album(\Drupal\media\MediaInterface $media, int $album_id): void {
+  try {
+    $source_field = $media->getSource()->getConfiguration()['source_field'] ?? NULL;
+  }
+  catch (\Exception $e) {
+    return;
+  }
+  if (empty($source_field) || !$media->hasField($source_field) || $media->get($source_field)->isEmpty()) {
+    return;
+  }
+  $file = $media->get($source_field)->entity;
+  if (!$file instanceof \Drupal\file\FileInterface) {
+    return;
+  }
+
+  $policy = \Drupal::service('media_album_av_common.album_storage_resolver')->resolve($album_id);
+  $scheme = $policy['scheme'];
+  $old_uri = $file->getFileUri();
+  if (\Drupal\Core\StreamWrapper\StreamWrapperManager::getScheme($old_uri) === $scheme) {
+    return;
+  }
+
+  $target = \Drupal\Core\StreamWrapper\StreamWrapperManager::getTarget($old_uri);
+  if ($target === FALSE || $target === '') {
+    return;
+  }
+  $new_uri = $scheme . '://' . ltrim($target, '/');
+
+  $file_system = \Drupal::service('file_system');
+  try {
+    $directory = $file_system->dirname($new_uri);
+    $file_system->prepareDirectory($directory, \Drupal\Core\File\FileSystemInterface::CREATE_DIRECTORY | \Drupal\Core\File\FileSystemInterface::MODIFY_PERMISSIONS);
+    $moved = $file_system->move($old_uri, $new_uri, \Drupal\Core\File\FileExists::Replace);
+  }
+  catch (\Exception $e) {
+    \Drupal::logger('media_album_av')->error('Failed to relocate @old to @new for album @album: @message', [
+      '@old' => $old_uri,
+      '@new' => $new_uri,
+      '@album' => $album_id,
+      '@message' => $e->getMessage(),
+    ]);
+    return;
+  }
+  if (!$moved) {
+    return;
+  }
+
+  $file->setFileUri($new_uri);
+  $file->save();
 }
 
 /**
@@ -293,72 +482,4 @@ function media_album_av_views_query_alter(ViewExecutable $view, QueryPluginBase 
   }
 
   // Exemple : forcer un filtre sur ton vocabulaire.
-}
-
-
-/**
- * Implements hook_module_implements_alter().
- */
-function ___media_album_av_module_implements_alter(&$implementations, $hook) {
-  if ($hook === 'file_download') {
-    // Supprimer le hook de file — on gère nous-mêmes l'accès.
-    unset($implementations['file']);
-  }
-}
-
-/**
- * Implements hook_file_download().
- */
-function ___media_album_av_file_download($uri) {
-  $request = \Drupal::request();
-  $token_sent = $request->query->get('s_t');
-  $render_id = $request->query->get('s_id');
-
-  if ($token_sent && $render_id) {
-    $session_id = \Drupal::service('session_manager')->getId();
-    $private_key = \Drupal::service('private_key')->get();
-
-    $expected_token = \Drupal\Component\Utility\Crypt::hmacBase64(
-      $render_id,
-      $session_id . $private_key
-    );
-
-    if (hash_equals($expected_token, $token_sent)) {
-      return [
-        'Content-Type' => \Drupal::service('file.mime_type.guesser')->guessMimeType($uri),
-      ];
-    }
-  }
-
-  // Pas de token valide : on laisse les autres hooks décider,
-  // SAUF si un media est trouvé — dans ce cas on bloque explicitement.
-  $media = _media_album_av_find_media_by_uri($uri);
-  if ($media !== NULL) {
-    // C'est un fichier media, sans token valide → refus.
-    return -1;
-  }
-
-  // Pas un fichier media connu → on ne se prononce pas.
-  return [];
-}
-
-/**
- * Helper : trouve un media entity à partir d'un URI de fichier.
- */
-function ___media_album_av_find_media_by_uri(string $uri): ?\Drupal\media\MediaInterface {
-  $file_storage = \Drupal::entityTypeManager()->getStorage('file');
-  $files = $file_storage->loadByProperties(['uri' => $uri]);
-  if (empty($files)) {
-    return NULL;
-  }
-  $file = reset($files);
-
-  $media_storage = \Drupal::entityTypeManager()->getStorage('media');
-  foreach (['field_media_image', 'field_media_video_file'] as $field) {
-    $medias = $media_storage->loadByProperties([$field => $file->id()]);
-    if (!empty($medias)) {
-      return reset($medias);
-    }
-  }
-  return NULL;
 }

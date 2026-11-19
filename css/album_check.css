@@ -35,3 +35,34 @@
 .media-album-av-check-table li strong {
   font-weight: bold;
 }
+
+/* Paths and tooltips */
+.media-album-av-check-table .media-album-av-path {
+  color: #555;
+  font-family: monospace;
+  font-size: 0.85em;
+  word-break: break-all;
+}
+
+.media-album-av-tip {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.media-album-av-summary {
+  padding: 8px 12px;
+  border-left: 4px solid #2e7d32;
+  background: #f1f8e9;
+}
+
+.media-album-av-summary.has-issues {
+  border-left-color: #c62828;
+  background: #ffebee;
+  font-weight: bold;
+}
+
+.media-album-av-check-table td:nth-child(3),
+.media-album-av-check-table td:nth-child(4) {
+  max-width: 420px;
+}

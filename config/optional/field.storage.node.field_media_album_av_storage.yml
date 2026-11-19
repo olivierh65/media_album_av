@@ -1,0 +1,30 @@
+uuid: 4f1c2a8e-6b3d-4c7a-9e21-7d5b8a0c1f34
+langcode: fr
+status: true
+dependencies:
+  module:
+    - node
+    - options
+id: node.field_media_album_av_storage
+field_name: field_media_album_av_storage
+entity_type: node
+type: list_string
+settings:
+  allowed_values:
+    -
+      value: public
+      label: 'Public files (public://)'
+    -
+      value: private
+      label: 'Private files (private://)'
+    -
+      value: albumav
+      label: 'Album S3 (albumav://)'
+  allowed_values_function: ''
+module: options
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

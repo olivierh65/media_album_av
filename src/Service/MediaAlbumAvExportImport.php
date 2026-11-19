@@ -97,6 +97,45 @@ class MediaAlbumAvExportImport {
   const EXPORT_BASE_URI = 'private://album-export';
 
   /**
+   * Schemes allowed for import staging (upload + reassembly + extraction).
+   *
+   * temporary:// = /tmp (souvent un tmpfs de quelques Go, partagé avec
+   * PHP-FPM PrivateTmp) ; private:// = disque, quasi illimité.
+   */
+  const STAGING_SCHEMES = ['temporary', 'private'];
+
+  /**
+   * Default staging scheme for imports.
+   */
+  const DEFAULT_STAGING_SCHEME = 'private';
+
+  /**
+   * Resolves the staging scheme for import work dirs.
+   *
+   * @param string|null $scheme
+   *   Requested scheme ('private', 'temporary') or NULL for default.
+   *
+   * @return string
+   *   'private' or 'temporary'.
+   */
+  public static function resolveStagingScheme(?string $scheme): string {
+    return in_array($scheme, self::STAGING_SCHEMES, TRUE) ? $scheme : self::DEFAULT_STAGING_SCHEME;
+  }
+
+  /**
+   * Returns the staging base URI for import work dirs.
+   *
+   * @param string|null $scheme
+   *   Requested scheme or NULL for default.
+   *
+   * @return string
+   *   Ex: 'private://album-import' or 'temporary://album-import'.
+   */
+  public static function stagingBaseUri(?string $scheme = NULL): string {
+    return self::resolveStagingScheme($scheme) . '://album-import';
+  }
+
+  /**
    * Constructs a MediaAlbumAvExportImport object.
    */
   public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger, ?StateInterface $state = NULL) {
@@ -468,8 +507,17 @@ class MediaAlbumAvExportImport {
    * @return array|null
    *   Import state (source dir, manifest, tid_map), or NULL on failure.
    */
-  public function prepareImport(string $source): ?array {
-    if (substr($source, -4) === '.zip' || preg_match('/\.zip\.part\d+$/', $source)) {
+  public function prepareImport(string|array $source, ?string $staging_scheme = NULL): ?array {
+    $scheme = self::resolveStagingScheme($staging_scheme);
+    // Liste de parts uploadées (multi-part) : les rassembler dans un dossier
+    // de travail puis réassembler en .zip avant extraction.
+    if (is_array($source)) {
+      $source = $this->assembleUploadedParts($source, $scheme);
+      if ($source === NULL) {
+        return NULL;
+      }
+    }
+    if (is_string($source) && (substr($source, -4) === '.zip' || preg_match('/\.zip\.part\d+$/', $source))) {
       // Archive multi-part : réassembler d'abord (cat part1 part2 ... > .zip).
       if (preg_match('/\.zip\.part\d+$/', $source)) {
         $original = preg_replace('/\.part\d+$/', '', $source);
@@ -479,7 +527,7 @@ class MediaAlbumAvExportImport {
         }
         $source = $combined;
       }
-      $extract_dir = 'temporary://album-import-' . time();
+      $extract_dir = $scheme . '://album-import-' . time();
       if (!$this->extractArchive($source, $extract_dir)) {
         return NULL;
       }
@@ -561,7 +609,96 @@ class MediaAlbumAvExportImport {
    *   Statistics: nid, errors.
    */
   public function finalizeImport(array $state): array {
-    $node = $this->importNode($state['manifest']['album'], $state['mid_map'], $state['tid_map']);
+    $node = $this->importNode($state['manifest']['album'], $state['mid_map'], $state['tid_map'], (int) ($state['manifest']['nid'] ?? 0));
+    if ($node instanceof NodeInterface) {
+      return ['nid' => $node->id(), 'errors' => 0];
+    }
+    return ['nid' => 0, 'errors' => 1];
+  }
+
+  /**
+   * Imports a single media entry without carrying the manifest in the batch.
+   *
+   * Version "légère" de importSingleMedia() : le manifest est relu depuis
+   * le dossier extrait (cache OS, coût négligeable) au lieu d'être sérialisé
+   * dans chaque opération du batch (cause de "MySQL server has gone away"
+   * via dépassement de max_allowed_packet).
+   *
+   * @param string $extract_dir
+   *   Extracted package directory URI.
+   * @param int $index
+   *   Index of the media entry in the manifest.
+   * @param string $target_scheme
+   *   Target scheme for imported files.
+   * @param array $mid_map
+   *   Map old mid => new mid, updated by reference.
+   *
+   * @return array
+   *   Statistics: medias, files, errors (+ terms on first call).
+   */
+  public function importSingleMediaFromDir(string $extract_dir, int $index, string $target_scheme, array &$mid_map): array {
+    $result = ['medias' => 0, 'files' => 0, 'errors' => 0];
+    $manifest_path = rtrim($extract_dir, '/') . '/manifest.json';
+    if (!file_exists($manifest_path)) {
+      $result['errors']++;
+      return $result;
+    }
+    $manifest = json_decode(@file_get_contents($manifest_path), TRUE);
+    $entry = (is_array($manifest)) ? ($manifest['medias'][$index] ?? NULL) : NULL;
+    if (!is_array($entry)) {
+      $result['errors']++;
+      return $result;
+    }
+    // Recréer les termes manquants à la volée (idempotent : ensureTermByPath
+    // retrouve le terme existant par son chemin).
+    $tid_map = [];
+    foreach ($manifest['terms'] ?? [] as $term_info) {
+      $tid = $this->ensureTermByPath($term_info);
+      if ($tid !== NULL) {
+        $tid_map[$term_info['tid']] = $tid;
+      }
+    }
+    $result['terms'] = count($manifest['terms'] ?? []);
+    $media = $this->importMedia($entry, rtrim($extract_dir, '/') . '/files', $target_scheme, $tid_map);
+    if ($media instanceof MediaInterface) {
+      $mid_map[$entry['mid']] = $media->id();
+      $result['medias']++;
+      $result['files'] += count($entry['files'] ?? []);
+    }
+    else {
+      $result['errors']++;
+    }
+    return $result;
+  }
+
+  /**
+   * Recreates the album node from an extracted directory + mid map.
+   *
+   * @param string $extract_dir
+   *   Extracted package directory URI.
+   * @param array $mid_map
+   *   Map old mid => new mid built by importSingleMediaFromDir().
+   *
+   * @return array
+   *   Statistics: nid, errors.
+   */
+  public function finalizeImportFromDir(string $extract_dir, array $mid_map): array {
+    $manifest_path = rtrim($extract_dir, '/') . '/manifest.json';
+    if (!file_exists($manifest_path)) {
+      return ['nid' => 0, 'errors' => 1];
+    }
+    $manifest = json_decode(@file_get_contents($manifest_path), TRUE);
+    if (!is_array($manifest) || empty($manifest['album'])) {
+      return ['nid' => 0, 'errors' => 1];
+    }
+    $tid_map = [];
+    foreach ($manifest['terms'] ?? [] as $term_info) {
+      $tid = $this->ensureTermByPath($term_info);
+      if ($tid !== NULL) {
+        $tid_map[$term_info['tid']] = $tid;
+      }
+    }
+    $node = $this->importNode($manifest['album'], $mid_map, $tid_map, (int) ($manifest['nid'] ?? 0));
     if ($node instanceof NodeInterface) {
       return ['nid' => $node->id(), 'errors' => 0];
     }
@@ -863,6 +1000,493 @@ class MediaAlbumAvExportImport {
   }
 
   /**
+   * Reassembles parts with batch progress reporting (heartbeat).
+   *
+   * Same as combineArchiveParts() but writes a JSON heartbeat file after each
+   * 8 MB chunk: {"written": bytes, "total": bytes, "part": i, "parts": n}.
+   * The import-progress endpoint reads it so the browser shows live progress
+   * during a multi-GB reassembly. The heartbeat is deleted on completion.
+   *
+   * @param string $archive_uri
+   *   Target .zip URI.
+   * @param string[] $parts
+   *   Part URIs in order.
+   * @param array $context
+   *   Batch context (for $context['message'] / ['finished']).
+   *
+   * @return string|null
+   *   The archive URI, or NULL on failure.
+   */
+  /**
+   * Time budget (seconds) per batch pass for reassembly.
+   *
+   * Each batch HTTP request processes parts until this budget is exhausted,
+   * then returns so the browser gets a response (progress bar moves). The
+   * sandbox persists the file offsets across passes.
+   */
+  const COMBINE_TIME_BUDGET = 20;
+
+  public function combineWithProgress(string $archive_uri, array $parts, array &$context): ?string {
+    if (empty($parts)) {
+      return file_exists($archive_uri) ? $archive_uri : NULL;
+    }
+    // Initialisation (premier passage) : tailles, cible, heartbeat.
+    if (!isset($context['sandbox']['combine'])) {
+      $total = 0;
+      foreach ($parts as $part_uri) {
+        $real = $this->fileSystem->realpath($part_uri);
+        $size = ($real && is_file($real)) ? filesize($real) : FALSE;
+        if ($size === FALSE) {
+          $this->logger->error('Missing archive part @part during reassembly.', ['@part' => $part_uri]);
+          return NULL;
+        }
+        $total += $size;
+      }
+      $real_target = $this->fileSystem->realpath($this->fileSystem->dirname($archive_uri));
+      if (!$real_target) {
+        return NULL;
+      }
+      $real_target .= '/' . basename($archive_uri);
+      // Reprendre là où on s'était arrêté (fichier partiel d'un passage
+      // précédent) plutôt que tout recommencer.
+      $written = (is_file($real_target)) ? (int) filesize($real_target) : 0;
+      // Calculer la part et l'offset de reprise depuis $written.
+      $offset_in_parts = $written;
+      $start_index = 0;
+      foreach ($parts as $i => $part_uri) {
+        $real = $this->fileSystem->realpath($part_uri);
+        $size = (int) filesize($real);
+        if ($offset_in_parts >= $size) {
+          $offset_in_parts -= $size;
+          $start_index = $i + 1;
+        }
+        else {
+          break;
+        }
+      }
+      $context['sandbox']['combine'] = [
+        'target' => $archive_uri,
+        'real_target' => $real_target,
+        'heartbeat' => $real_target . '.progress.json',
+        'total' => $total,
+        'parts' => count($parts),
+        'index' => $start_index,
+        'offset' => $offset_in_parts,
+        'written' => $written,
+      ];
+      @file_put_contents($real_target . '.progress.json', json_encode([
+        'written' => $written,
+        'total' => $total,
+        'part' => min($start_index + 1, count($parts)),
+        'parts' => count($parts),
+      ]));
+    }
+
+    $sandbox = &$context['sandbox']['combine'];
+    $n = $sandbox['parts'];
+    $t0 = microtime(TRUE);
+    $chunk = 8 * 1024 * 1024;
+
+    while ($sandbox['index'] < $n) {
+      $i = $sandbox['index'];
+      $real_part = $this->fileSystem->realpath($parts[$i]);
+      if (!$real_part || !is_file($real_part)) {
+        @unlink($sandbox['real_target']);
+        @unlink($sandbox['heartbeat']);
+        unset($context['sandbox']['combine']);
+        return NULL;
+      }
+      $mode = ($sandbox['written'] > 0 || $sandbox['offset'] > 0) ? 'ab' : 'wb';
+      // Ouvrir en append sauf tout premier octet (wb tronque proprement).
+      if ($i === 0 && $sandbox['offset'] === 0 && $sandbox['written'] === 0) {
+        $mode = 'wb';
+      }
+      $out = fopen($sandbox['real_target'], $mode);
+      if (!$out) {
+        unset($context['sandbox']['combine']);
+        return NULL;
+      }
+      // Si reprise au milieu d'une part, se positionner (fseek sur la part,
+      // le fichier cible est déjà à la bonne taille via append).
+      $in = fopen($real_part, 'rb');
+      if (!$in) {
+        fclose($out);
+        unset($context['sandbox']['combine']);
+        return NULL;
+      }
+      if ($sandbox['offset'] > 0) {
+        fseek($in, $sandbox['offset']);
+      }
+      while (!feof($in)) {
+        $data = fread($in, $chunk);
+        if ($data === FALSE || $data === '') {
+          break;
+        }
+        fwrite($out, $data);
+        $sandbox['written'] += strlen($data);
+        $sandbox['offset'] += strlen($data);
+        @file_put_contents($sandbox['heartbeat'], json_encode([
+          'written' => $sandbox['written'],
+          'total' => $sandbox['total'],
+          'part' => $i + 1,
+          'parts' => $n,
+        ]));
+        // Budget temps épuisé : rendre la main, on reprendra au prochain passage.
+        if ((microtime(TRUE) - $t0) >= self::COMBINE_TIME_BUDGET) {
+          fclose($in);
+          fclose($out);
+          $context['finished'] = $sandbox['total'] > 0 ? $sandbox['written'] / $sandbox['total'] : 0;
+          $context['message'] = t('Reassembling archive: part @i/@n (@written / @total, @pct%).', [
+            '@i' => $i + 1,
+            '@n' => $n,
+            '@written' => format_size($sandbox['written']),
+            '@total' => format_size($sandbox['total']),
+            '@pct' => $sandbox['total'] > 0 ? round($sandbox['written'] / $sandbox['total'] * 100, 1) : 0,
+          ]);
+          return 'IN_PROGRESS';
+        }
+      }
+      fclose($in);
+      fclose($out);
+      $sandbox['index']++;
+      $sandbox['offset'] = 0;
+      $context['message'] = t('Reassembling archive: part @i/@n done (@written / @total).', [
+        '@i' => $i + 1,
+        '@n' => $n,
+        '@written' => format_size($sandbox['written']),
+        '@total' => format_size($sandbox['total']),
+      ]);
+    }
+
+    // Terminé.
+    @unlink($sandbox['heartbeat']);
+    $done_uri = $sandbox['target'];
+    unset($context['sandbox']['combine']);
+    $context['finished'] = 1;
+    return file_exists($sandbox['real_target'] ?? '') ? $done_uri : NULL;
+  }
+
+  /**
+   * Assembles a source (single .zip, parts list, or directory) with progress.
+   *
+   * Used by the assembleImportPackage batch operation. Handles:
+   * - string .zip → returned as-is (no work);
+   * - string .zip.partN → parts derived alongside, reassembled with progress;
+   * - array of URIs → assembleUploadedParts() then reassemble with progress;
+   * - directory → returned as-is.
+   *
+   * @param string|array $source
+   *   Import source.
+   * @param array $context
+   *   Batch context.
+   *
+   * @return string|null
+   *   Assembled .zip URI, directory URI, or NULL on failure.
+   */
+  public function assembleWithProgress(string|array $source, array &$context, ?string $staging_scheme = NULL): ?string {
+    $scheme = self::resolveStagingScheme($staging_scheme);
+    if (is_string($source)) {
+      if (substr($source, -4) === '.zip') {
+        return $source;
+      }
+      if (preg_match('/\.zip\.part\d+$/', $source)) {
+        $original = preg_replace('/\.part\d+$/', '', $source);
+        // Dériver la liste des parts pour le heartbeat.
+        $parts = [];
+        $index = 1;
+        while (TRUE) {
+          $candidate = $original . '.part' . $index;
+          $real = $this->fileSystem->realpath($candidate);
+          if (!$real || !is_file($real)) {
+            break;
+          }
+          $parts[] = $candidate;
+          $index++;
+        }
+        if (empty($parts)) {
+          return NULL;
+        }
+        return $this->combineWithProgress($original, $parts, $context);
+      }
+      // Dossier : soit déjà extrait (manifest.json présent), soit contenant
+      // des parts brutes (.zip.partN) saisies manuellement via le champ
+      // "package directory URI" — auquel cas les assembler d'abord.
+      if (file_exists(rtrim($source, '/') . '/manifest.json')) {
+        return $source;
+      }
+      $dir_real = $this->fileSystem->realpath($source);
+      if ($dir_real && is_dir($dir_real)) {
+        $found = glob($dir_real . '/*.zip.part*') ?: [];
+        if (!empty($found)) {
+          // Regrouper par archive d'origine, prendre le premier groupe.
+          $groups = [];
+          foreach ($found as $abs) {
+            $archive = preg_replace('/\.part\d+$/', '', basename($abs));
+            $groups[$archive][] = $source . '/' . basename($abs);
+          }
+          $first = reset($groups);
+          usort($first, function ($a, $b) {
+            $na = (int) (preg_match('/\.part(\d+)$/', $a, $m) ? $m[1] : 0);
+            $nb = (int) (preg_match('/\.part(\d+)$/', $b, $m) ? $m[1] : 0);
+            return $na <=> $nb;
+          });
+          $target = $source . '/' . preg_replace('/\.part\d+$/', '', basename($first[0]));
+          // Si le .zip assemblé existe déjà à côté, le réutiliser.
+          if (substr($target, -4) === '.zip' && file_exists($target)) {
+            return $target;
+          }
+          return $this->combineWithProgress($target, $first, $context);
+        }
+      }
+      return $source;
+    }
+    // Tableau d'URIs uploadées : copier sous les noms d'origine puis
+    // réassembler avec progression.
+    $prepared = $this->preparePartsForCombine($source, $scheme);
+    if ($prepared === NULL) {
+      return NULL;
+    }
+    [$target, $part_files] = $prepared;
+    if (count($part_files) <= 1 && substr($target, -4) === '.zip' && file_exists($target)) {
+      return $target;
+    }
+    return $this->combineWithProgress($target, $part_files, $context);
+  }
+
+  /**
+   * Extracts a .zip with batch progress reporting.
+   *
+   * ZipArchive::extractTo() is monolithic (no callback), so progress is
+   * reported per extracted file: the file list is read first, then files are
+   * extracted in small groups across batch iterations via sandbox.
+   *
+   * @param string $archive_uri
+   *   Archive URI.
+   * @param string $destination
+   *   Destination directory URI.
+   * @param array $context
+   *   Batch context.
+   *
+   * @return bool
+   *   TRUE when extraction is complete.
+   */
+  public function extractWithProgress(string $archive_uri, string $destination, array &$context): bool {
+    if (!class_exists('\ZipArchive')) {
+      return FALSE;
+    }
+    if (!$this->ensureDirectory($destination)) {
+      return FALSE;
+    }
+    $real_archive = $this->fileSystem->realpath($archive_uri);
+    $real_destination = $this->fileSystem->realpath($destination);
+    if (!$real_archive || !file_exists($real_archive) || !$real_destination) {
+      return FALSE;
+    }
+
+    if (!isset($context['sandbox']['extract'])) {
+      $zip = new \ZipArchive();
+      if ($zip->open($real_archive) !== TRUE) {
+        return FALSE;
+      }
+      $names = [];
+      for ($i = 0; $i < $zip->numFiles; $i++) {
+        $name = $zip->getNameIndex($i);
+        if ($name === FALSE || $name === '' || $name[0] === '/' || strpos($name, '..') !== FALSE) {
+          $zip->close();
+          $this->logger->error('Unsafe entry in archive @archive.', ['@archive' => $archive_uri]);
+          return FALSE;
+        }
+        $names[] = $name;
+      }
+      $zip->close();
+      $context['sandbox']['extract'] = [
+        'names' => $names,
+        'done' => 0,
+        'total' => count($names),
+      ];
+    }
+
+    $sandbox = &$context['sandbox']['extract'];
+    $zip = new \ZipArchive();
+    if ($zip->open($real_archive) !== TRUE) {
+      return FALSE;
+    }
+    // Extraire par groupes de 20 fichiers par passage batch.
+    $batch_size = 20;
+    $slice = array_slice($sandbox['names'], $sandbox['done'], $batch_size);
+    $ok = $zip->extractTo($real_destination, $slice);
+    $zip->close();
+    if (!$ok) {
+      return FALSE;
+    }
+    $sandbox['done'] += count($slice);
+    $context['finished'] = $sandbox['total'] > 0 ? $sandbox['done'] / $sandbox['total'] : 1;
+    $context['message'] = t('Extracting archive: @done / @total files.', [
+      '@done' => $sandbox['done'],
+      '@total' => $sandbox['total'],
+    ]);
+    return $sandbox['done'] >= $sandbox['total'];
+  }
+
+  /**
+   * Reads manifest + terms from an already extracted directory.
+   *
+   * Split out of prepareImport() so the batch can assemble + extract with
+   * progress first, then build the import state.
+   *
+   * @param string $directory
+   *   Extracted package directory URI.
+   *
+   * @return array|null
+   *   Import state, or NULL on failure.
+   */
+  public function prepareImportFromDirectory(string $directory): ?array {
+    $manifest_path = rtrim($directory, '/') . '/manifest.json';
+    if (!file_exists($manifest_path)) {
+      return NULL;
+    }
+    $manifest = json_decode(file_get_contents($manifest_path), TRUE);
+    if (!is_array($manifest) || empty($manifest['album'])) {
+      return NULL;
+    }
+    $tid_map = [];
+    $errors = 0;
+    foreach ($manifest['terms'] ?? [] as $term_info) {
+      $tid = $this->ensureTermByPath($term_info);
+      if ($tid !== NULL) {
+        $tid_map[$term_info['tid']] = $tid;
+      }
+      else {
+        $errors++;
+      }
+    }
+    return [
+      'source' => rtrim($directory, '/'),
+      'manifest' => $manifest,
+      'tid_map' => $tid_map,
+      'mid_map' => [],
+      'errors' => $errors,
+    ];
+  }
+
+  /**
+   * Assembles uploaded part files into a single .zip for import.
+   *
+   * Handles the multi-file upload case: the user uploads every
+   * <name>.zip.partN through the import form. Parts may land in
+   * temporary:// with hashed names (managed_file renames uploads), so they
+   * are copied into a working dir under their ORIGINAL client names
+   * (restoring the .partN suffix), then reassembled via combineArchiveParts().
+   *
+   * Also accepts a single complete .zip (returned as-is).
+   *
+   * @param string[] $part_uris
+   *   Uploaded file URIs (parts and/or single .zip).
+   *
+   * @return string|null
+   *   The reassembled .zip URI, a single .zip URI, or NULL on failure.
+   */
+  public function assembleUploadedParts(array $part_uris, ?string $staging_scheme = NULL): ?string {
+    $prepared = $this->preparePartsForCombine($part_uris, $staging_scheme);
+    if ($prepared === NULL) {
+      return NULL;
+    }
+    [$target, $part_files] = $prepared;
+    if (count($part_files) <= 1 && substr($target, -4) === '.zip' && file_exists($target)) {
+      return $target;
+    }
+    return $this->combineArchiveParts($target, $part_files);
+  }
+
+  /**
+   * Prepares uploaded parts for reassembly (group, copy, order, validate).
+   *
+   * @param string[] $part_uris
+   *   Uploaded file URIs.
+   *
+   * @return array|null
+   *   [$target_uri, $ordered_part_uris] or NULL on failure.
+   */
+  public function preparePartsForCombine(array $part_uris, ?string $staging_scheme = NULL): ?array {
+    $part_uris = array_values(array_filter($part_uris));
+    if (empty($part_uris)) {
+      return NULL;
+    }
+    // Cas simple : un seul .zip complet.
+    if (count($part_uris) === 1 && substr($part_uris[0], -4) === '.zip') {
+      return [$part_uris[0], [$part_uris[0]]];
+    }
+
+    // Dossier stable : dérivé du hash des URIs (pas time(), qui changerait à
+    // chaque passage du batch et ferait perdre la progression d'assemblage).
+    $work_dir = self::resolveStagingScheme($staging_scheme) . '://album-import-parts-' . substr(md5(implode('|', $part_uris)), 0, 12);
+    if (!$this->ensureDirectory($work_dir)) {
+      $this->logger->error('Could not create import working directory.');
+      return NULL;
+    }
+
+    // Regrouper par nom d'archive d'origine (basename sans .partN).
+    $groups = [];
+    foreach ($part_uris as $uri) {
+      $real = $this->fileSystem->realpath($uri);
+      if (!$real || !is_file($real)) {
+        continue;
+      }
+      $client_name = basename($uri);
+      // managed_file renomme en <hash>_filename : retrouver le nom client.
+      if (preg_match('/^\d+_.*\.zip(\.part\d+)?$/', $client_name)) {
+        $client_name = preg_replace('/^\d+_/', '', $client_name);
+      }
+      if (!preg_match('/\.zip(\.part\d+)?$/', $client_name)) {
+        continue;
+      }
+      $archive_name = preg_replace('/\.part\d+$/', '', $client_name);
+      $groups[$archive_name][] = ['real' => $real, 'name' => $client_name];
+    }
+    if (empty($groups)) {
+      return NULL;
+    }
+    if (count($groups) > 1) {
+      $this->logger->warning('Multiple archives uploaded (@count), using the first one: @name.', [
+        '@count' => count($groups),
+        '@name' => array_key_first($groups),
+      ]);
+    }
+    $group = reset($groups);
+    $archive_name = array_key_first($groups);
+
+    // Copier les parts sous leur nom d'origine, triées par numéro.
+    $ordered = [];
+    foreach ($group as $part) {
+      $n = 0;
+      if (preg_match('/\.part(\d+)$/', $part['name'], $m)) {
+        $n = (int) $m[1];
+      }
+      $ordered[$n][] = $part;
+      @copy($part['real'], $work_dir . '/' . $part['name']);
+    }
+    ksort($ordered);
+
+    // Vérifier la continuité 1..N (trou = parts manquantes).
+    $numbers = array_keys($ordered);
+    if ($numbers !== range(1, count($numbers)) && !($numbers === [0])) {
+      $this->logger->error('Missing archive parts (found: @parts). Upload ALL .zip.partN files.', [
+        '@parts' => implode(',', $numbers),
+      ]);
+      return NULL;
+    }
+
+    $target = $work_dir . '/' . $archive_name;
+    $part_files = [];
+    foreach ($ordered as $list) {
+      foreach ($list as $part) {
+        $part_files[] = $work_dir . '/' . $part['name'];
+      }
+    }
+    return [$target, $part_files];
+  }
+
+  /**
    * Extracts a ZIP package archive to a directory.
    *
    * @param string $archive_uri
@@ -963,7 +1587,7 @@ class MediaAlbumAvExportImport {
     }
 
     // Recreate the album node.
-    $node = $this->importNode($manifest['album'], $mid_map, $tid_map);
+    $node = $this->importNode($manifest['album'], $mid_map, $tid_map, (int) ($manifest['nid'] ?? 0));
     if ($node instanceof NodeInterface) {
       $stats['nid'] = $node->id();
     }
@@ -1182,6 +1806,14 @@ class MediaAlbumAvExportImport {
 
   /**
    * Imports a media entity from a manifest entry.
+   *
+   * Unified pipeline (local-first, idempotent):
+   * 1. EXIF orientation applied on the LOCAL staging file;
+   * 2. File entity created (or reused by URI on reimport) -> fid;
+   * 3. Thumbnail from LOCAL data (package thumbnail or ffmpeg frame);
+   * 4. Media entity referencing the fids.
+   * Heavy work happens outside entity save transactions, so presave hooks
+   * must not redo it (see media_album_s3_module_implements_alter()).
    */
   protected function importMedia(array $entry, string $files_dir, string $target_scheme, array $tid_map): ?MediaInterface {
     $source_path = $files_dir . '/' . ($entry['files']['source'] ?? '');
@@ -1189,62 +1821,188 @@ class MediaAlbumAvExportImport {
       return NULL;
     }
 
-    $target_uri = $target_scheme . '://album-import/' . basename($source_path);
-    $directory = $this->fileSystem->dirname($target_uri);
-    $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
-    if (!@copy($source_path, $target_uri)) {
-      return NULL;
+    // Reconstruire l'arborescence de stockage depuis le terme "directory"
+    // du manifest (ex: AlbumsAV/Puyolles/28eme Puyolles) au lieu de tout
+    // aplatir dans album-import/. Le nom du fichier source d'origine est
+    // retrouvé en retirant le préfixe "source-<mid>-" ajouté à l'export.
+    $subdir = $this->resolveImportSubdir($entry);
+    $orig_name = preg_replace('/^source-\d+-/', '', basename($source_path));
+    if ($orig_name === '' || $orig_name === NULL) {
+      $orig_name = basename($source_path);
+    }
+    $target_uri = $target_scheme . '://' . $subdir . '/' . $orig_name;
+
+    // Idempotence : si le fichier existe déjà (réimport), réutiliser son
+    // entité au lieu de dupliquer. Le média existant pointant dessus est
+    // également réutilisé. Délégué au service commun media_saver.
+    $saver = \Drupal::service('media_album_av_common.media_saver');
+    $source_field = $entry['source_field'] ?? $saver->resolveSourceField($entry['bundle'] ?? '');
+    $existing_file = $saver->loadFileByUri($target_uri);
+    if ($existing_file) {
+      $existing_media = $saver->loadMediaByFile((int) $existing_file->id(), (string) $source_field);
+      if ($existing_media) {
+        return $existing_media;
+      }
     }
 
-    $file = $this->entityTypeManager->getStorage('file')->create([
-      'uri' => $target_uri,
-      'status' => 1,
-    ]);
-    $file->save();
+    $local_thumbnail = NULL;
+    if (!empty($entry['files']['thumbnail'])) {
+      $candidate = $files_dir . '/' . $entry['files']['thumbnail'];
+      if (is_file($candidate)) {
+        $local_thumbnail = $candidate;
+      }
+    }
+    $thumbnail_uri = NULL;
+    $is_video = $this->isVideoEntry($entry, $source_path);
+    if ($local_thumbnail !== NULL || $is_video) {
+      $thumbnail_filename = basename($local_thumbnail ?? $source_path) . ($local_thumbnail !== NULL ? '' : '.png');
+      if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
+        // Follow the configured thumbnail storage instead of writing the
+        // thumbnail next to the source file. Videos use the same stable
+        // hashed path as the media_thumbnails plugin, so the hook-generated
+        // thumbnail is reused rather than duplicated.
+        $thumbnail_storage = \Drupal::service('media_album_s3.thumbnail_storage');
+        $thumbnail_uri = $is_video
+          ? $thumbnail_storage->getVideoThumbnailUri($target_uri)
+          : $thumbnail_storage->getThumbnailFileUri($target_uri, $thumbnail_filename, 'image');
+      }
+      else {
+        $thumbnail_uri = $target_scheme . '://' . $subdir . '/thumbnails/' . $thumbnail_filename;
+      }
+    }
 
-    $media = $this->entityTypeManager->getStorage('media')->create([
-      'bundle' => $entry['bundle'],
-      'name' => $entry['name'],
-      'status' => $entry['status'] ? 1 : 0,
-      $entry['source_field'] => ['target_id' => $file->id()],
-    ]);
-
+    $fields = [];
     foreach ($entry['fields'] ?? [] as $field_name => $values) {
-      if (!$media->hasField($field_name)) {
+      $fields[$field_name] = $this->remapFieldValues($values, $tid_map);
+    }
+
+    $result = $saver->saveMediaFromLocal(
+      $source_path,
+      $target_uri,
+      $local_thumbnail,
+      $thumbnail_uri,
+      $entry['bundle'],
+      $entry['name'],
+      $entry['status'] ? 1 : 0,
+      (string) $source_field,
+      $fields,
+      TRUE
+    );
+    return $result['media'];
+  }
+
+  /**
+   * Loads a media entity referencing a file id on its source field.
+   *
+   * @deprecated Use media_album_av_common.media_saver::loadMediaByFile().
+   *   Kept as a thin BC wrapper.
+   *
+   * @param int $fid
+   *   Source file id.
+   * @param string $source_field
+   *   Source field name.
+   *
+   * @return \Drupal\media\MediaInterface|null
+   *   The media entity, if any.
+   */
+  protected function loadMediaByFile(int $fid, string $source_field): ?MediaInterface {
+    return \Drupal::service('media_album_av_common.media_saver')->loadMediaByFile($fid, $source_field);
+  }
+
+  /**
+   * Guesses whether a manifest entry is a video.
+   *
+   * @param array $entry
+   *   Manifest media entry.
+   * @param string $source_path
+   *   Local source path.
+   *
+   * @return bool
+   *   TRUE for video bundles or video mimetypes/extensions.
+   */
+  protected function isVideoEntry(array $entry, string $source_path): bool {
+    $bundle = (string) ($entry['bundle'] ?? '');
+    if (str_contains($bundle, 'video')) {
+      return TRUE;
+    }
+    $mime = @mime_content_type($source_path);
+    if (is_string($mime) && str_starts_with($mime, 'video/')) {
+      return TRUE;
+    }
+    $ext = strtolower(pathinfo($source_path, PATHINFO_EXTENSION));
+    return in_array($ext, ['mp4', 'mov', 'avi', 'webm', 'mkv', 'm4v'], TRUE);
+  }
+
+  /**
+   * Resolves the storage subdirectory for an imported media.
+   *
+   * Reproduces the source tree from the "directory" term path stored in the
+   * manifest (vocabulary media_album_av_folders, ex:
+   * "AlbumsAV/Puyolles/28eme Puyolles"). Falls back to "album-import" when
+   * no directory is set. Each segment is sanitized (no "..", no leading
+   * dot, no separators) to confine files under the target scheme.
+   *
+   * @param array $entry
+   *   Manifest media entry.
+   *
+   * @return string
+   *   Relative subdirectory (without scheme, without trailing slash).
+   */
+  protected function resolveImportSubdir(array $entry): string {
+    $path = $entry['fields']['directory'][0]['term_path']['path'] ?? '';
+    if (!is_string($path) || $path === '') {
+      return 'album-import';
+    }
+    $segments = [];
+    foreach (preg_split('#[/\\\\]+#', $path) as $segment) {
+      $segment = trim($segment);
+      if ($segment === '' || $segment === '.' || $segment === '..') {
         continue;
       }
-      $media->set($field_name, $this->remapFieldValues($values, $tid_map));
-    }
-
-    // Import thumbnail when present.
-    if (!empty($entry['files']['thumbnail'])) {
-      $thumbnail_path = $files_dir . '/' . $entry['files']['thumbnail'];
-      if (file_exists($thumbnail_path) && $media->hasField('thumbnail')) {
-        $thumbnail_uri = $target_scheme . '://album-import/thumbnails/' . basename($thumbnail_path);
-        $thumbnail_dir = $this->fileSystem->dirname($thumbnail_uri);
-        $this->fileSystem->prepareDirectory($thumbnail_dir, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
-        if (@copy($thumbnail_path, $thumbnail_uri)) {
-          $thumbnail_file = $this->entityTypeManager->getStorage('file')->create([
-            'uri' => $thumbnail_uri,
-            'status' => 1,
-          ]);
-          $thumbnail_file->save();
-          $media->set('thumbnail', ['target_id' => $thumbnail_file->id()]);
-        }
+      // Neutraliser les caractères problématiques pour les filesystems/S3.
+      $segment = preg_replace('/[^\p{L}\p{N} _.\-]+/u', '-', $segment);
+      $segment = trim($segment, '.- ');
+      if ($segment === '' || $segment === '.' || $segment === '..') {
+        continue;
       }
+      $segments[] = $segment;
     }
-
-    $media->save();
-    return $media;
+    if (empty($segments)) {
+      return 'album-import';
+    }
+    return implode('/', $segments);
   }
 
   /**
    * Imports the album node from manifest data.
+   *
+   * Reuses the existing album when it can be found (same nid as the export
+   * source, or same title + bundle): missing medias are appended, then the
+   * whole field is reordered to match the manifest order. Creates the node
+   * otherwise.
+   *
+   * @param array $album
+   *   Album data from exportNodeFields().
+   * @param array $mid_map
+   *   Map old mid => new mid built by importMedia().
+   * @param array $tid_map
+   *   Map old tid => new tid.
+   * @param int $source_nid
+   *   Original nid from the manifest (0 when unknown).
    */
-  protected function importNode(array $album, array $mid_map, array $tid_map): ?NodeInterface {
+  protected function importNode(array $album, array $mid_map, array $tid_map, int $source_nid = 0): ?NodeInterface {
+    $node = $this->findExistingAlbum($album, $source_nid);
+    if ($node) {
+      // Album exists: complete it, then resync the order to the manifest.
+      $this->syncAlbumMedias($node, $album, $mid_map);
+      return $node;
+    }
+
+    // Keep the exported title unchanged: a reimport finds the album by its
+    // name and completes it instead of creating a duplicate.
     $node = $this->entityTypeManager->getStorage('node')->create([
       'type' => $album['bundle'] ?? 'media_album_av',
-      'title' => ($album['title'] ?? 'Imported album') . ' (import)',
+      'title' => $album['title'] ?? 'Imported album',
       'status' => $album['status'] ? 1 : 0,
     ]);
 
@@ -1255,18 +2013,112 @@ class MediaAlbumAvExportImport {
       $node->set($field_name, $this->remapFieldValues($values, $tid_map));
     }
 
-    $media_refs = [];
-    foreach ($album['media_order'] ?? [] as $old_mid) {
-      if (isset($mid_map[$old_mid])) {
-        $media_refs[] = ['target_id' => $mid_map[$old_mid]];
-      }
+    // Save first so the album exists, then attach medias in manifest order
+    // via the shared album_media_manager (dedup + bundle checks included).
+    try {
+      $node->save();
     }
-    if ($node->hasField('field_media_album_av_media')) {
-      $node->set('field_media_album_av_media', $media_refs);
+    catch (\Exception $e) {
+      return NULL;
     }
 
-    $node->save();
+    $this->syncAlbumMedias($node, $album, $mid_map);
+
     return $node;
+  }
+
+  /**
+   * Appends missing medias then reorders the album to the manifest order.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node (existing or freshly created).
+   * @param array $album
+   *   Album data from exportNodeFields().
+   * @param array $mid_map
+   *   Map old mid => new mid built by importMedia().
+   */
+  protected function syncAlbumMedias(NodeInterface $node, array $album, array $mid_map): void {
+    $ordered_mids = [];
+    foreach ($album['media_order'] ?? [] as $old_mid) {
+      if (isset($mid_map[$old_mid])) {
+        $ordered_mids[] = (int) $mid_map[$old_mid];
+      }
+    }
+    if (empty($ordered_mids)) {
+      return;
+    }
+    $manager = \Drupal::service('media_album_av_common.album_media_manager');
+    // addMediaToAlbum() is idempotent: only missing medias are appended.
+    $result = $manager->addMediaToAlbum($ordered_mids, $node);
+    // Reorder the whole field to the manifest order. Medias already present
+    // but absent from the manifest are kept at the end (reorderAlbumMedias
+    // behavior), so a partial reimport never deletes anything.
+    $manager->reorderAlbumMedias($node, $ordered_mids, $result['field']);
+  }
+
+  /**
+   * Finds the existing album matching an import, if any.
+   *
+   * @param array $album
+   *   Album data from exportNodeFields().
+   * @param int $source_nid
+   *   Original nid from the manifest (0 when unknown).
+   *
+   * @return \Drupal\node\NodeInterface|null
+   *   The existing album node, or NULL.
+   */
+  protected function findExistingAlbum(array $album, int $source_nid = 0): ?NodeInterface {
+    $storage = $this->entityTypeManager->getStorage('node');
+    $bundle = $album['bundle'] ?? 'media_album_av';
+    $title = $album['title'] ?? '';
+    if ($title === '') {
+      return NULL;
+    }
+    // Albums created before the idempotent import kept a " (import)" suffix:
+    // accept both the original title and that legacy variant.
+    $candidates = [
+      $title,
+      $title . ' (import)',
+    ];
+
+    // 1. nid + same title + bundle (reimport on the export source site).
+    // The title check prevents "completing" an unrelated node that happens
+    // to share the source nid when importing on another site.
+    if ($source_nid > 0) {
+      try {
+        $node = $storage->load($source_nid);
+      }
+      catch (\Exception $e) {
+        $node = NULL;
+      }
+      if ($node instanceof NodeInterface
+        && $node->bundle() === $bundle
+        && in_array($node->label(), $candidates, TRUE)) {
+        return $node;
+      }
+    }
+
+    // 2. Same title + bundle (import on another site / nid unknown).
+    foreach ($candidates as $candidate) {
+      try {
+        $nids = $storage->getQuery()
+          ->accessCheck(FALSE)
+          ->condition('type', $bundle)
+          ->condition('title', $candidate)
+          ->range(0, 1)
+          ->execute();
+      }
+      catch (\Exception $e) {
+        continue;
+      }
+      if (!empty($nids)) {
+        $node = $storage->load(reset($nids));
+        if ($node instanceof NodeInterface) {
+          return $node;
+        }
+      }
+    }
+    return NULL;
   }
 
   /**

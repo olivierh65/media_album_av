@@ -52,7 +52,7 @@ taxonomy-manager-inline:
     - media_album_av_common/jstree
 
 album_check:
-  version: 1.0
+  version: 1.1
   css:
     theme:
       css/album-check.css: {}
@@ -82,9 +82,22 @@ media-light-table:
     - core/drupalSettings
 
 export-auto-download:
-  version: 1.0
+  version: 1.1
   js:
     js/export-auto-download.js: {}
+  css:
+    theme:
+      css/album-forms.css: {}
+  dependencies:
+    - core/drupal
+    - core/drupalSettings
+export-upload:
+  version: 1.2
+  js:
+    js/export-upload.js: {}
+  css:
+    theme:
+      css/album-forms.css: {}
   dependencies:
     - core/drupal
     - core/drupalSettings

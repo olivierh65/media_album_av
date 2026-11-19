@@ -11,6 +11,8 @@ dependencies:
     - field.field.node.media_album_av.field_media_album_av_event_group
     - field.field.node.media_album_av.field_media_album_av_grouping
     - field.field.node.media_album_av.field_media_album_av_media
+    - field.field.node.media_album_av.field_media_album_av_storage
+    - field.field.node.media_album_av.field_mav_thumbnail_storage
     - image.style.medium
     - node.type.media_album_av
   module:
@@ -97,6 +99,8 @@ hidden:
   entity_print_view_epub: true
   entity_print_view_pdf: true
   entity_print_view_word_docx: true
+  field_media_album_av_storage: true
+  field_mav_thumbnail_storage: true
   langcode: true
   links: true
 

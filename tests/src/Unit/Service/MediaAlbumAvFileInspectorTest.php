@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\media_album_av\Unit\Service;
+
+use Drupal\Component\DependencyInjection\Container;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
+use Drupal\Core\Url;
+use Drupal\media\MediaInterface;
+use Drupal\media_album_av\Service\MediaAlbumAvFileInspector;
+use Drupal\Tests\UnitTestCase;
+
+/**
+ * Tests the MediaAlbumAvFileInspector.
+ *
+ * @group media_album_av
+ * @coversDefaultClass \Drupal\media_album_av\Service\MediaAlbumAvFileInspector
+ */
+class MediaAlbumAvFileInspectorTest extends UnitTestCase {
+
+  /**
+   * The service under test.
+   *
+   * @var \Drupal\media_album_av\Service\MediaAlbumAvFileInspector
+   */
+  protected MediaAlbumAvFileInspector $inspector;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+
+    $entity_type_manager = $this->createMock(EntityTypeManagerInterface::class);
+    $this->inspector = new MediaAlbumAvFileInspector($entity_type_manager);
+
+    // Non-S3 stream wrapper: isS3Uri() must return FALSE.
+    $stream_wrappers = $this->createMock(StreamWrapperManagerInterface::class);
+    $stream_wrappers->method('getViaUri')->willReturn(NULL);
+    $container = new Container();
+    $container->set('stream_wrapper_manager', $stream_wrappers);
+    \Drupal::setContainer($container);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function tearDown(): void {
+    \Drupal::setContainer(new Container());
+    parent::tearDown();
+  }
+
+  /**
+   * Tests byte formatting across units.
+   *
+   * @param int $bytes
+   *   Raw byte count.
+   * @param string $expected
+   *   Expected human readable value.
+   *
+   * @dataProvider formatBytesProvider
+   * @covers ::formatBytes
+   */
+  public function testFormatBytes(int $bytes, string $expected): void {
+    $this->assertSame($expected, $this->inspector->formatBytes($bytes));
+  }
+
+  /**
+   * Data provider for testFormatBytes().
+   */
+  public function formatBytesProvider(): array {
+    return [
+      'zero' => [0, '0 B'],
+      'one byte' => [1, '1 B'],
+      'sub kilobyte' => [1023, '1023 B'],
+      'one kilobyte' => [1024, '1 KB'],
+      'one and a half kilobyte' => [1536, '1.5 KB'],
+      'one megabyte' => [1048576, '1 MB'],
+      'one gigabyte' => [1073741824, '1 GB'],
+      'negative clamped to zero' => [-5, '0 B'],
+    ];
+  }
+
+  /**
+   * Tests the media path fallback when toUrl() works.
+   *
+   * @covers ::getMediaPath
+   */
+  public function testGetMediaPath(): void {
+    $url = $this->createMock(Url::class);
+    $url->method('toString')->willReturn('/media/7');
+
+    $media = $this->createMock(MediaInterface::class);
+    $media->method('toUrl')->willReturn($url);
+
+    $this->assertSame('/media/7', $this->inspector->getMediaPath($media));
+  }
+
+  /**
+   * Tests the media path fallback when toUrl() throws.
+   *
+   * @covers ::getMediaPath
+   */
+  public function testGetMediaPathFallbackOnException(): void {
+    $media = $this->createMock(MediaInterface::class);
+    $media->method('toUrl')->willThrowException(new \RuntimeException('boom'));
+    $media->method('id')->willReturn('7');
+
+    $this->assertSame('media/7', $this->inspector->getMediaPath($media));
+  }
+
+  /**
+   * Tests real (non-S3) file status detection.
+   *
+   * @covers ::getFileStatus
+   * @covers ::isS3Uri
+   */
+  public function testGetFileStatusForLocalFile(): void {
+    $path = tempnam(sys_get_temp_dir(), 'albumav_test_');
+    file_put_contents($path, 'hello');
+
+    try {
+      $status = $this->inspector->getFileStatus($path);
+      $this->assertTrue($status['exists']);
+      $this->assertSame(5, $status['size']);
+    }
+    finally {
+      unlink($path);
+    }
+  }
+
+  /**
+   * Tests a missing local file is reported as absent with size 0.
+   *
+   * @covers ::getFileStatus
+   */
+  public function testGetFileStatusForMissingFile(): void {
+    $status = $this->inspector->getFileStatus('/tmp/albumav_definitely_missing_file_xyz');
+
+    $this->assertFalse($status['exists']);
+    $this->assertSame(0, $status['size']);
+  }
+
+}

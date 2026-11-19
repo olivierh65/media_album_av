@@ -1,0 +1,27 @@
+uuid: 2b7f9e43-5c18-4d2a-b3e6-9a0f7c4d8125
+langcode: fr
+status: true
+dependencies:
+  module:
+    - node
+    - options
+id: node.field_mav_thumbnail_storage
+field_name: field_mav_thumbnail_storage
+entity_type: node
+type: list_string
+settings:
+  allowed_values:
+    -
+      value: local
+      label: 'Local private files (private://albumav_thumbnails)'
+    -
+      value: s3
+      label: 'S3 albumav (albumav://thumbnails)'
+  allowed_values_function: ''
+module: options
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

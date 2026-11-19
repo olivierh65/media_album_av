@@ -4,6 +4,7 @@ namespace Drupal\media_album_av\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -38,6 +39,58 @@ class ExportDownloadController extends ControllerBase {
    *   The streamed download response (supports Range / resume).
    */
   public function download(Request $request): BinaryFileResponse {
+    $realpath = $this->resolvePath($request);
+
+    // Pas de limite de temps pour les archives de plusieurs Go.
+    @set_time_limit(0);
+    // Couper le output buffering pour streamer.
+    while (ob_get_level() > 0) {
+      @ob_end_clean();
+    }
+
+    $size = filesize($realpath);
+    $etag = '"' . $size . '-' . filemtime($realpath) . '"';
+    $response = new BinaryFileResponse($realpath, 200, [
+      'Content-Type' => 'application/zip',
+      'Accept-Ranges' => 'bytes',
+      'Cache-Control' => 'private, no-cache, must-revalidate',
+      'ETag' => $etag,
+      // Exposer la taille au JS (fetch ne voit que les headers exposés en CORS ;
+      // même origine ici, mais explicite = robuste).
+      'X-Archive-Size' => (string) $size,
+      'X-Archive-Name' => basename($realpath),
+    ], FALSE);
+    // Attachment => force le téléchargement avec le bon nom de fichier.
+    $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, basename($realpath));
+    // Active la gestion des requêtes Range (reprise) et l'envoi par chunks.
+    // BinaryFileResponse gère If-Range / Range automatiquement dans prepare().
+    return $response;
+  }
+
+  /**
+   * File size probe for the progress UI (HEAD or ?probe=1).
+   *
+   * Returns JSON: {"name": ..., "size": bytes}. Lets the browser display the
+   * expected size and compute % / speed / ETA before downloading.
+   */
+  public function probe(Request $request): JsonResponse {
+    $realpath = $this->resolvePath($request);
+    return new JsonResponse([
+      'name' => basename($realpath),
+      'size' => filesize($realpath),
+    ]);
+  }
+
+  /**
+   * Resolves and confines the ?file= parameter to the export base dir.
+   *
+   * @return string
+   *   Real path of the archive.
+   *
+   * @throws \Symfony\Component\HttpKernel\Exception\NotFoundHttpException
+   * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+   */
+  protected function resolvePath(Request $request): string {
     $relative = (string) $request->query->get('file', '');
     // Confinement strict : pas de chemin absolu, pas de "..", pas de scheme.
     $relative = trim($relative, "/");
@@ -61,24 +114,7 @@ class ExportDownloadController extends ControllerBase {
     if (!$base_real || strpos($realpath, $base_real) !== 0) {
       throw new AccessDeniedHttpException();
     }
-
-    // Pas de limite de temps pour les archives de plusieurs Go.
-    @set_time_limit(0);
-    // Couper le output buffering pour streamer.
-    while (ob_get_level() > 0) {
-      @ob_end_clean();
-    }
-
-    $response = new BinaryFileResponse($realpath, 200, [
-      'Content-Type' => 'application/zip',
-      'Accept-Ranges' => 'bytes',
-      'Cache-Control' => 'private, no-cache, must-revalidate',
-    ], FALSE);
-    // Attachment => force le téléchargement avec le bon nom de fichier.
-    $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, basename($realpath));
-    // Active la gestion des requêtes Range (reprise) et l'envoi par chunks.
-    // BinaryFileResponse gère If-Range / Range automatiquement dans prepare().
-    return $response;
+    return $realpath;
   }
 
 }

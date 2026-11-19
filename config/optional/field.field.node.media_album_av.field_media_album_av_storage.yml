@@ -1,0 +1,21 @@
+uuid: 8c2e5d10-3a4f-4b69-8f72-1c9d0b6e5a21
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_media_album_av_storage
+    - node.type.media_album_av
+  module:
+    - options
+id: node.media_album_av.field_media_album_av_storage
+field_name: field_media_album_av_storage
+entity_type: node
+bundle: media_album_av
+label: 'Storage location'
+description: 'Storage used for media uploaded from this album. Leave empty to use the global default. Existing media keep their current location until moved.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: list_string

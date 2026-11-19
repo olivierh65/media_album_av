@@ -227,6 +227,94 @@
   min-width: 120px;
 }
 
+/* ==========================================
+   Export download progress panel
+   ========================================== */
+
+.media-album-av-dl-panel {
+  background: #f7fafd;
+  border: 1px solid #b8d4ee;
+  border-radius: 4px;
+  padding: 12px 15px;
+  margin: 12px 0;
+}
+
+.media-album-av-dl-total {
+  margin-bottom: 6px;
+}
+
+.media-album-av-dl-total-bar,
+.media-album-av-dl-bar {
+  background: #e0e6ec;
+  border-radius: 3px;
+  height: 14px;
+  overflow: hidden;
+}
+
+.media-album-av-dl-total-bar {
+  height: 18px;
+  margin-bottom: 10px;
+}
+
+.media-album-av-dl-total-fill,
+.media-album-av-dl-fill {
+  background: linear-gradient(90deg, #2a90d8, #1b6aa8);
+  height: 100%;
+  width: 0;
+  transition: width 0.25s ease;
+}
+
+.media-album-av-dl-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.media-album-av-dl-file {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid #d3dbe3;
+  border-radius: 3px;
+}
+
+.media-album-av-dl-file.is-active {
+  border-color: #2a90d8;
+}
+
+.media-album-av-dl-file.is-done {
+  border-color: #4caf50;
+}
+
+.media-album-av-dl-file.is-done .media-album-av-dl-fill {
+  background: #4caf50;
+}
+
+.media-album-av-dl-file.is-error {
+  border-color: #d32f2f;
+}
+
+.media-album-av-dl-file.is-error .media-album-av-dl-fill {
+  background: #d32f2f;
+}
+
+.media-album-av-dl-name {
+  font-weight: 600;
+  word-break: break-all;
+  margin-bottom: 4px;
+}
+
+.media-album-av-dl-status {
+  font-size: 12px;
+  color: #555;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-album-av-dl-start {
+  margin-bottom: 8px;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .taxonomy-tree {

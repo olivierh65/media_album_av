@@ -237,8 +237,11 @@ class MediaAlbumAvStorageMigration {
       $file->save();
       $result['files_moved']++;
 
-      // Move the thumbnail file as well when it lives on the old scheme.
-      $thumbnail_moved = $this->migrateThumbnail($media, $old_scheme, $target_scheme);
+      // Move the thumbnail file to the configured thumbnail storage.
+      $kind = (str_contains($media->bundle(), 'video') || str_starts_with((string) $file->getMimeType(), 'video/'))
+        ? 'video'
+        : 'image';
+      $thumbnail_moved = $this->migrateThumbnail($media, $new_uri, $old_scheme, $target_scheme, $kind);
       $result['thumbnails_moved'] += $thumbnail_moved ? 1 : 0;
 
       // Old derivatives are stale: flush them, then regenerate on the new URI.
@@ -271,12 +274,23 @@ class MediaAlbumAvStorageMigration {
   }
 
   /**
-   * Migrates the media thumbnail file when needed.
+   * Migrates the media thumbnail file to the configured thumbnail storage.
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   The media being migrated.
+   * @param string $new_source_uri
+   *   New URI of the source file.
+   * @param string|null $old_scheme
+   *   Scheme of the source file before migration.
+   * @param string $target_scheme
+   *   Target source scheme (used as a fallback when Media Album S3 is absent).
+   * @param string $kind
+   *   Thumbnail kind ("image" or "video").
    *
    * @return bool
    *   TRUE when a thumbnail file was moved.
    */
-  protected function migrateThumbnail(MediaInterface $media, ?string $old_scheme, string $target_scheme): bool {
+  protected function migrateThumbnail(MediaInterface $media, string $new_source_uri, ?string $old_scheme, string $target_scheme, string $kind): bool {
     if (!$media->hasField('thumbnail') || $media->get('thumbnail')->isEmpty()) {
       return FALSE;
     }
@@ -286,13 +300,35 @@ class MediaAlbumAvStorageMigration {
       return FALSE;
     }
 
+    // The thumbnail may be the source file itself (usual for images): it has
+    // already been moved with the source, do not duplicate it.
+    $source_config = $media->getSource()->getConfiguration();
+    $source_field = $source_config['source_field'] ?? NULL;
+    if ($source_field && $media->hasField($source_field) && !$media->get($source_field)->isEmpty()) {
+      $source_file = $media->get($source_field)->entity;
+      if ($source_file instanceof FileInterface && $source_file->id() === $thumbnail->id()) {
+        return FALSE;
+      }
+    }
+
     $old_uri = $thumbnail->getFileUri();
-    if ($this->streamWrapperManager->getScheme($old_uri) !== $old_scheme) {
+
+    if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
+      $new_uri = \Drupal::service('media_album_s3.thumbnail_storage')
+        ->getThumbnailFileUri($new_source_uri, basename($old_uri), $kind);
+    }
+    else {
+      if ($this->streamWrapperManager->getScheme($old_uri) !== $old_scheme) {
+        return FALSE;
+      }
+      $new_uri = $this->buildTargetUri($old_uri, $target_scheme);
+    }
+
+    if ($new_uri === NULL || $new_uri === $old_uri) {
       return FALSE;
     }
 
-    $new_uri = $this->buildTargetUri($old_uri, $target_scheme);
-    if ($new_uri === NULL || !$this->copyThroughTempFile($old_uri, $new_uri)) {
+    if (!$this->copyThroughTempFile($old_uri, $new_uri)) {
       return FALSE;
     }
 

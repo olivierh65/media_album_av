@@ -49,8 +49,8 @@ class ConfiguredFieldsService {
 
     // Return default value for known media types.
     $defaults = [
-      'media_album_av_photo' => 'field_media_album_av_photo_category',
-      'media_album_av_video' => 'field_media_album_av_video_category',
+      'media_album_av_photo' => 'field_media_album_av_category',
+      'media_album_av_video' => 'field_media_album_av_category',
     ];
 
     return $defaults[$media_type_id] ?? NULL;
@@ -83,11 +83,11 @@ class ConfiguredFieldsService {
     // Return defaults.
     $defaults = [
       'media_album_av_photo' => [
-        'field_name' => 'field_media_album_av_photo_category',
+        'field_name' => 'field_media_album_av_category',
         'autocreate' => FALSE,
       ],
       'media_album_av_video' => [
-        'field_name' => 'field_media_album_av_video_category',
+        'field_name' => 'field_media_album_av_category',
         'autocreate' => FALSE,
       ],
     ];
@@ -118,8 +118,8 @@ class ConfiguredFieldsService {
 
     // Return default value for known media types.
     $defaults = [
-      'media_album_av_photo' => 'field_media_album_av_photo_autho',
-      'media_album_av_video' => 'field_media_album_av_video_autho',
+      'media_album_av_photo' => 'field_media_album_av_author',
+      'media_album_av_video' => 'field_media_album_av_author',
     ];
 
     return $defaults[$media_type_id] ?? NULL;

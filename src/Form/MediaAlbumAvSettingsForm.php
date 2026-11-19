@@ -452,8 +452,8 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    */
   private function getDefaultAuthorField($media_type_id) {
     $defaults = [
-      'media_album_av_photo' => 'field_media_album_av_photo_autho',
-      'media_album_av_video' => 'field_media_album_av_video_autho',
+      'media_album_av_photo' => 'field_media_album_av_author',
+      'media_album_av_video' => 'field_media_album_av_author',
     ];
 
     return $defaults[$media_type_id] ?? '';
@@ -494,8 +494,8 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    */
   private function getDefaultCategoryField($media_type_id) {
     $defaults = [
-      'media_album_av_photo' => 'field_media_album_av_photo_category',
-      'media_album_av_video' => 'field_media_album_av_video_category',
+      'media_album_av_photo' => 'field_media_album_av_category',
+      'media_album_av_video' => 'field_media_album_av_category',
     ];
 
     return $defaults[$media_type_id] ?? '';

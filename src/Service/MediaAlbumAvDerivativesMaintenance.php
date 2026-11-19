@@ -68,6 +68,7 @@ class MediaAlbumAvDerivativesMaintenance {
     $stats['albums_scanned'] = count($nodes);
 
     $media_ids = [];
+    $media_album_ids = [];
     foreach ($nodes as $node) {
       if (!$node instanceof NodeInterface) {
         continue;
@@ -79,6 +80,7 @@ class MediaAlbumAvDerivativesMaintenance {
         $mid = (int) ($item['target_id'] ?? 0);
         if ($mid > 0) {
           $media_ids[$mid] = $mid;
+          $media_album_ids[$mid][] = (int) $node->id();
         }
       }
     }
@@ -123,7 +125,11 @@ class MediaAlbumAvDerivativesMaintenance {
           }
 
           $derivative_uri = \Drupal::hasService('media_album_s3.thumbnail_storage')
-            ? \Drupal::service('media_album_s3.thumbnail_storage')->getDerivativeUri($style, $uri)
+            ? \Drupal::service('media_album_s3.thumbnail_storage')->getDerivativeUri(
+              $style,
+              $uri,
+              $this->resolveThumbnailAlbumId((int) $media->id(), $media_album_ids)
+            )
             : $style->buildUri($uri);
 
           if ($style->createDerivative($uri, $derivative_uri)) {
@@ -145,6 +151,37 @@ class MediaAlbumAvDerivativesMaintenance {
     }
 
     return $stats;
+  }
+
+  /**
+   * Returns an album id whose thumbnail policy can be applied to a media.
+   *
+   * A media can be referenced by several albums. When all of them agree on
+   * the thumbnail storage, that value is used. Otherwise NULL is returned so
+   * the global/source-based behavior applies, avoiding a non-deterministic
+   * derivative location for shared media.
+   *
+   * @param int $mid
+   *   The media id.
+   * @param array $media_album_ids
+   *   Map of media id => list of album node ids.
+   *
+   * @return int|null
+   *   An album id, or NULL.
+   */
+  protected function resolveThumbnailAlbumId(int $mid, array $media_album_ids): ?int {
+    $nids = $media_album_ids[$mid] ?? [];
+    if (empty($nids) || !\Drupal::hasService('media_album_av_common.album_storage_resolver')) {
+      return NULL;
+    }
+
+    $resolver = \Drupal::service('media_album_av_common.album_storage_resolver');
+    $modes = [];
+    foreach ($nids as $nid) {
+      $modes[$resolver->resolve($nid)['thumbnail_storage']] = TRUE;
+    }
+
+    return count($modes) === 1 ? (int) reset($nids) : NULL;
   }
 
 }

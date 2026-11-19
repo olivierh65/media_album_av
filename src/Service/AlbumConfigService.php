@@ -102,4 +102,52 @@ class AlbumConfigService {
     return $config->get('prefered_media_directory_field') ?? 'field_media_album_av_directory';
   }
 
+  /**
+   * Get the per-album storage field name.
+   *
+   * @return string
+   *   The field name (defaults to 'field_media_album_av_storage').
+   */
+  public function getStorageField() {
+    $config = $this->configFactory->get('media_album_av.settings');
+    return $config->get('storage_field') ?? 'field_media_album_av_storage';
+  }
+
+  /**
+   * Get the per-album thumbnail storage field name.
+   *
+   * @return string
+   * The field name (defaults to 'field_mav_thumbnail_storage').
+   */
+  public function getThumbnailStorageField() {
+    $config = $this->configFactory->get('media_album_av.settings');
+    return $config->get('thumbnail_storage_field') ?? 'field_mav_thumbnail_storage';
+  }
+
+  /**
+   * Get the global default storage location.
+   *
+   * Used as a fallback when an album does not define its own storage.
+   *
+   * @return string
+   *   One of 'public', 'private' or 'albumav'.
+   */
+  public function getPreferredStorageLocation() {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $scheme = $config->get('prefered_storage_location');
+    return in_array($scheme, ['public', 'private', 'albumav'], TRUE) ? $scheme : 'private';
+  }
+
+  /**
+   * Get the global default thumbnail storage.
+   *
+   * @return string
+   *   Either 'local' or 's3'.
+   */
+  public function getPreferredThumbnailStorage() {
+    $config = $this->configFactory->get('media_album_s3.settings');
+    $mode = $config->get('thumbnail_storage');
+    return in_array($mode, ['local', 's3'], TRUE) ? $mode : 'local';
+  }
+
 }

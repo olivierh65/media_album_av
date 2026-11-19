@@ -12,11 +12,14 @@ dependencies:
     - field.field.node.media_album_av.field_media_album_av_event_group
     - field.field.node.media_album_av.field_media_album_av_grouping
     - field.field.node.media_album_av.field_media_album_av_media
+    - field.field.node.media_album_av.field_media_album_av_storage
+    - field.field.node.media_album_av.field_mav_thumbnail_storage
     - node.type.media_album_av
   module:
     - datetime
     - entity_browser
     - media_album_av_common
+    - options
     - text
 _core:
   default_config_hash: qM_C0yDLSX8YIh7eX67ggOyACzV_ow6EUdahnqBLlU8
@@ -80,6 +83,18 @@ content:
   field_media_album_av_grouping:
     type: grouping_fields_widget
     weight: 7
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_media_album_av_storage:
+    type: options_select
+    weight: 27
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_thumbnail_storage:
+    type: options_select
+    weight: 28
     region: content
     settings: {  }
     third_party_settings: {  }

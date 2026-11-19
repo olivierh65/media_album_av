@@ -1,0 +1,21 @@
+uuid: 6e3a1d92-8f47-4c05-a7b1-3d2e9c6f5408
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_mav_thumbnail_storage
+    - node.type.media_album_av
+  module:
+    - options
+id: node.media_album_av.field_mav_thumbnail_storage
+field_name: field_mav_thumbnail_storage
+entity_type: node
+bundle: media_album_av
+label: 'Thumbnail storage'
+description: 'Where generated thumbnails/derivatives are stored for this album. Leave empty to use the global default.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: list_string

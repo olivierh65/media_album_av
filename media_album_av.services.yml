@@ -11,8 +11,13 @@ services:
     class: Drupal\media_album_av\Service\ConfiguredFieldsService
     arguments: ['@config.factory']
 
+  media_album_av.file_inspector:
+    class: Drupal\media_album_av\Service\MediaAlbumAvFileInspector
+    arguments: ['@entity_type.manager']
+
   media_album_av.integrity_checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker
+    arguments: ['@media_album_av.file_inspector']
 
   media_album_av.derivatives_maintenance:
     class: Drupal\media_album_av\Service\MediaAlbumAvDerivativesMaintenance
@@ -26,9 +31,13 @@ services:
     class: Drupal\media_album_av\Service\MediaAlbumAvExportImport
     arguments: ['@entity_type.manager', '@file_system', '@logger.channel.media_album_av']
 
+  media_album_av.file_saver:
+    alias: media_album_av_common.media_saver
+    deprecated: 'The "%alias_id%" service is deprecated, use "media_album_av_common.media_saver" instead.'
+
   media_album_av.checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvChecker
-    arguments: ['@entity_type.manager', '@file_system']
+    arguments: ['@entity_type.manager', '@file_system', '@media_album_av.file_inspector']
 
   media_album_av.route_subscriber:
     class: Drupal\media_album_av\Routing\RouteSubscriber

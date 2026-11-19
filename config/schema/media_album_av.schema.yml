@@ -32,6 +32,12 @@ media_album_av.settings:
     prefered_media_directory:
       type: string
       label: 'Preferred media directory'
+    storage_field:
+      type: string
+      label: 'Per-album storage field'
+    thumbnail_storage_field:
+      type: string
+      label: 'Per-album thumbnail storage field'
     browser_initial_directory:
       type: string
       label: 'Media browser initial directory'

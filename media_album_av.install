@@ -20,7 +20,7 @@ use Drupal\taxonomy\Entity\Vocabulary;
 /**
  * Implements hook_install().
  */
-function media_album_av_install() {
+function media_album_av_install(): void {
   // Désactiver filefield_paths pour les entités créées si le module existe et est actif
   if (\Drupal::moduleHandler()->moduleExists('filefield_paths')) {
     // Désactiver filefield_paths pour les champs de photo et vidéo
@@ -47,61 +47,17 @@ function media_album_av_install() {
 /**
  * Implements hook_uninstall().
  */
-function media_album_av_uninstall() {
-  // Optional cleanup when uninstalling
-  // Warning: this will delete all data!
-$delete=false;
-
-/*
-  $delete=true;
-  // Delete the content type
-  $content_type = NodeType::load('media_album_av');
-  if ($content_type) {
-    $content_type->delete();
-  }
-
-  // Delete the media types
-  $media_photo = MediaType::load('media_album_av_photo');
-  if ($media_photo) {
-    $media_photo->delete();
-  }
-
-  $media_video = MediaType::load('media_album_av_video');
-  if ($media_video) {
-    $media_video->delete();
-  }
-
-  // Delete the vocabulary
-  $vocab = Vocabulary::load('media_album_av_authors');
-  if ($vocab) {
-    $vocab->delete();
-  }
-  $vocab = Vocabulary::load('media_album_av_category');
-  if ($vocab) {
-    $vocab->delete();
-  }
-  $vocab = Vocabulary::load('media_album_av_event');
-  if ($vocab) {
-    $vocab->delete();
-  }
-  $vocab = Vocabulary::load('media_album_av_folders');
-  if ($vocab) {
-    $vocab->delete();
-  }
-*/
-
-  if ($delete) {
-      \Drupal::messenger()->addStatus(t('Module uninstalled. Created content is DELETED.'));
-  }
-  else {
-  \Drupal::messenger()->addStatus(t('Module uninstalled. Created content is preserved.'));
-  }
+function media_album_av_uninstall(): void {
+  // Par défaut, on préserve le contenu (albums, types de média, vocabulaires).
+  // Pour supprimer tout le contenu lors de la désinstallation, utiliser :
+  //   drush media_album_av:uninstall --force-delete
+  \Drupal::messenger()->addStatus(t('Module uninstalled. Created content is preserved. Use "drush media_album_av:uninstall --force-delete" to delete content before uninstall.'));
 }
 
 /**
  * Remove legacy caption field from media_album_av content type.
  */
-function media_album_av_update_10301() {
+function media_album_av_update_10301(): string {
   $bundle = 'media_album_av';
   $field_name = 'field_media_album_av_caption';
 
@@ -140,11 +96,37 @@ function media_album_av_update_10301() {
 /**
  * Add default export retention (24h) for the cron purge of album exports.
  */
-function media_album_av_update_10302() {
+function media_album_av_update_10302(): string {
   $config = \Drupal::configFactory()->getEditable('media_album_av.settings');
   if ($config->get('export_retention_hours') === NULL) {
     $config->set('export_retention_hours', 24)->save();
   }
 
   return t('Default export retention set to 24 hours.');
+}
+
+/**
+ * Add custom entity browser configuration with AlbumDirectoryBrowser widget.
+ */
+function media_album_av_update_10303(): string {
+  $config = \Drupal::configFactory()->getEditable('entity_browser.browser.media_directories_modal');
+  $data = $config->get();
+
+  // Update widget to use our custom AlbumDirectoryBrowser.
+  $data['widgets'] = [
+    'album_directory_browser_widget' => [
+      'settings' => [
+        'submit_text' => 'Select media',
+        'auto_select' => 0,
+      ],
+      'uuid' => 'album_directory_browser_widget',
+      'weight' => -10,
+      'label' => 'Browser',
+      'id' => 'album_directory_browser',
+    ],
+  ];
+
+  $config->setData($data)->save();
+
+  return t('Updated entity browser media_directories_modal to use AlbumDirectoryBrowser widget.');
 }

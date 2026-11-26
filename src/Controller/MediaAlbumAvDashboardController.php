@@ -5,69 +5,235 @@ namespace Drupal\media_album_av\Controller;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Link;
 use Drupal\Core\Url;
+use Drupal\node\Entity\Node;
+use Drupal\media\Entity\Media;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- * Dashboard listing all Media Album AV tools.
+ * Dashboard listing all Media Album AV tools with statistics.
  */
 class MediaAlbumAvDashboardController extends ControllerBase {
 
   /**
-   * Builds the dashboard page.
+   * The entity type manager.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   */
+  protected $entityTypeManager;
+
+  /**
+   * Constructs a MediaAlbumAvDashboardController object.
+   */
+  public function __construct(EntityTypeManagerInterface $entity_type_manager) {
+    $this->entityTypeManager = $entity_type_manager;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public static function create(ContainerInterface $container) {
+    return new static(
+      $container->get('entity_type.manager')
+    );
+  }
+
+  /**
+   * Builds the dashboard page with album statistics.
    *
    * @return array
    *   A render array.
    */
   public function overview(): array {
-    $items = [
+    $stats = $this->getAlbumStatistics();
+
+    // Render the album table.
+    $album_table_render = [
+      '#theme' => 'media_album_av_dashboard_table',
+      '#albums' => $stats['albums'],
+    ];
+    $renderer = \Drupal::service('renderer');
+    $album_table = $renderer->renderRoot($album_table_render);
+
+    $build = [
+      '#theme' => 'media_album_av_dashboard',
+      '#stats' => $stats,
+      '#actions' => $this->getActionLinks(),
+      '#album_table' => $album_table,
+    ];
+
+    // Add CSS/JS libraries.
+    $build['#attached']['library'][] = 'media_album_av/dashboard';
+
+    return $build;
+  }
+
+  /**
+   * Get album statistics.
+
+    return $build;
+  }
+
+  /**
+   * Get album statistics.
+   *
+   * @return array
+   *   Array with statistics.
+   */
+  protected function getAlbumStatistics(): array {
+    $storage = $this->entityTypeManager->getStorage('node');
+
+    // Total albums
+    $total_albums = $storage->getQuery()
+      ->condition('type', 'media_album_av')
+      ->condition('status', 1)
+      ->accessCheck(FALSE)
+      ->count()
+      ->execute();
+
+    // Albums with media count
+    $albums = $storage->getQuery()
+      ->condition('type', 'media_album_av')
+      ->condition('status', 1)
+      ->accessCheck(FALSE)
+      ->execute();
+
+    $media_storage = $this->entityTypeManager->getStorage('media');
+    $total_media = 0;
+    $album_details = [];
+
+    foreach ($albums as $nid) {
+      $album = $storage->load($nid);
+      if (!$album) continue;
+
+      // Count media in album (field_media_album_av_media)
+      $media_count = 0;
+      if ($album->hasField('field_media_album_av_media') && !$album->get('field_media_album_av_media')->isEmpty()) {
+        $media_count = count($album->get('field_media_album_av_media'));
+      }
+
+      $total_media += $media_count;
+
+      // Get event and category if available
+      $event = '';
+      $category = '';
+      $event_term = NULL;
+      $cat_term = NULL;
+
+      if ($album->hasField('field_media_album_av_event') && !$album->get('field_media_album_av_event')->isEmpty()) {
+        $event_term = $album->get('field_media_album_av_event')->entity;
+        $event = $event_term ? $event_term->label() : '';
+      }
+      if ($album->hasField('field_media_album_av_category') && !$album->get('field_media_album_av_category')->isEmpty()) {
+        $cat_term = $album->get('field_media_album_av_category')->entity;
+        $category = $cat_term ? $cat_term->label() : '';
+      }
+
+      $album_details[] = [
+        'nid' => $nid,
+        'title' => $album->label(),
+        'media_count' => $media_count,
+        'event' => $event,
+        'category' => $category,
+        'created' => $album->getCreatedTime(),
+        'url' => $album->toUrl('canonical', ['absolute' => TRUE])->toString(),
+        'edit_url' => Url::fromRoute('view.media_album_av_editor.page_1', ['nid' => $nid], ['absolute' => TRUE])->toString(),
+        'view_url' => $event_term ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString() : '',
+      ];
+    }
+
+    // Sort by creation date (newest first)
+    usort($album_details, fn($a, $b) => $b['created'] <=> $a['created']);
+
+    return [
+      'total_albums' => $total_albums,
+      'total_media' => $total_media,
+      'albums' => $album_details,
+    ];
+  }
+
+  /**
+   * Get action links for the sidebar.
+   *
+   * @return array
+   *   Array of action links.
+   */
+  protected function getActionLinks(): array {
+    $actions = [
       'settings' => [
         'route' => 'media_album_av.settings',
         'title' => $this->t('Settings'),
         'description' => $this->t('Configure storage, thumbnails, media types and directories.'),
+        'icon' => 'settings',
       ],
       'create_album' => [
         'route' => 'media_album_av.create_album',
         'title' => $this->t('Create Album'),
         'description' => $this->t('Create a new media album.'),
+        'icon' => 'plus',
       ],
       'repair' => [
         'route' => 'media_album_av.repair_references',
         'title' => $this->t('Repair'),
         'description' => $this->t('Check and repair broken media references.'),
+        'icon' => 'wrench',
       ],
       'check' => [
         'route' => 'media_album_av.check_albums',
         'title' => $this->t('Check References'),
         'description' => $this->t('Check media album references and file status.'),
+        'icon' => 'check',
       ],
       'migrate' => [
         'route' => 'media_album_av.migrate_storage',
         'title' => $this->t('Migrate Storage'),
         'description' => $this->t('Migrate album media files to another storage scheme.'),
+        'icon' => 'arrows',
       ],
       'export' => [
         'route' => 'media_album_av.export_import',
         'title' => $this->t('Export / Import'),
-        'description' => $this->t('Export an album (taxonomy, medias, attributes, files) or import it on another instance.'),
+        'description' => $this->t('Export or import an album package.'),
+        'icon' => 'download',
+      ],
+      'gallery' => [
+        'route' => 'media_album_fancybox.menu_open',
+        'route_parameters' => ['term_id' => 'all'],
+        'title' => $this->t('All Albums (Frontend)'),
+        'description' => $this->t('View all albums in the public gallery.'),
+        'icon' => 'eye',
+      ],
+      'editor' => [
+        'route' => 'view.media_album_av_editor.page_1',
+        'title' => $this->t('Gérer les albums'),
+        'description' => $this->t('Manage albums with the light-table editor (drag & drop, bulk actions).'),
+        'icon' => 'table',
       ],
     ];
 
-    $rows = [];
-    foreach ($items as $item) {
+    $links = [];
+    foreach ($actions as $key => $action) {
       try {
-        $url = Url::fromRoute($item['route']);
-        $link = Link::fromTextAndUrl($item['title'], $url)->toString();
+        $params = $action['route_parameters'] ?? [];
+        $url = Url::fromRoute($action['route'], $params);
+        $links[$key] = [
+          'url' => $url->toString(),
+          'title' => $action['title'],
+          'description' => $action['description'],
+          'icon' => $action['icon'],
+        ];
       }
       catch (\Exception $e) {
-        $link = $item['title'];
+        $links[$key] = [
+          'url' => '#',
+          'title' => $action['title'],
+          'description' => $action['description'],
+          'icon' => $action['icon'],
+        ];
       }
-      $rows[] = [$link, $item['description']];
     }
 
-    return [
-      '#type' => 'table',
-      '#header' => [$this->t('Tool'), $this->t('Description')],
-      '#rows' => $rows,
-    ];
+    return $links;
   }
 
 }

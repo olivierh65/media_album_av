@@ -1,0 +1,25 @@
+status: true
+dependencies:
+  module:
+    - views
+name: media_directories_modal
+label: 'Media Directories: Field widget'
+display: modal
+display_configuration:
+  width: ''
+  height: ''
+  link_text: 'Select media'
+  auto_open: false
+selection_display: no_display
+selection_display_configuration: {  }
+widget_selector: single
+widget_selector_configuration: {  }
+widgets:
+  album_directory_browser_widget:
+    settings:
+      submit_text: 'Select media'
+      auto_select: 0
+    uuid: album_directory_browser_widget
+    weight: -10
+    label: Browser
+    id: album_directory_browser

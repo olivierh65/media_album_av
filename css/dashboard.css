@@ -1,0 +1,328 @@
+/**
+ * @file
+ * CSS for Media Album AV Dashboard.
+ */
+
+.media-album-av-dashboard {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+  padding: 1rem;
+}
+
+@media (min-width: 900px) {
+  .media-album-av-dashboard {
+    grid-template-columns: 1fr 280px;
+  }
+}
+
+.dashboard-header {
+  grid-column: 1 / -1;
+  margin-bottom: 0.5rem;
+}
+
+.dashboard-header h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: #212121;
+}
+
+/* Stats cards */
+.dashboard-stats {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.stat-card {
+  flex: 1;
+  min-width: 150px;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1.25rem 1rem;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  transition: box-shadow 0.2s;
+}
+
+.stat-card:hover {
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+}
+
+.stat-number {
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: #0069d9;
+  line-height: 1;
+  margin-bottom: 0.25rem;
+}
+
+.stat-label {
+  font-size: 0.875rem;
+  color: #666;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Dashboard body */
+.dashboard-body {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+}
+
+@media (min-width: 900px) {
+  .dashboard-body {
+    grid-template-columns: 1fr 280px;
+  }
+}
+
+.dashboard-main {
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dashboard-sidebar {
+  background: #fafafa;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1rem;
+  height: fit-content;
+  position: sticky;
+  top: 2rem;
+}
+
+.dashboard-actions h2 {
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #333;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.dashboard-actions ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.action-row {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.action-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  color: #333;
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: all 0.15s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.action-link:hover {
+  background: #f0f7ff;
+  border-color: #0069d9;
+  color: #0069d9;
+  box-shadow: 0 2px 4px rgba(0,105,217,0.15);
+}
+
+.action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.action-icon[data-icon="settings"]::before { content: "⚙"; }
+.action-icon[data-icon="plus"]::before { content: "+"; font-weight: bold; }
+.action-icon[data-icon="wrench"]::before { content: "🔧"; }
+.action-icon[data-icon="check"]::before { content: "✓"; font-weight: bold; }
+.action-icon[data-icon="arrows"]::before { content: "⇄"; }
+.action-icon[data-icon="download"]::before { content: "⬇"; }
+.action-icon[data-icon="eye"]::before { content: "👁"; }
+.action-icon[data-icon="table"]::before { content: "📋"; }
+
+/* Album actions in table */
+.album-actions {
+  display: inline-flex;
+  gap: 0.25rem;
+  justify-content: center;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  color: #333;
+  text-decoration: none;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.action-btn:hover {
+  background: #f0f7ff;
+  border-color: #0069d9;
+  color: #0069d9;
+  box-shadow: 0 2px 4px rgba(0,105,217,0.15);
+}
+
+.action-btn .action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.action-btn .action-text {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .action-btn .action-text {
+    display: inline;
+  }
+}
+
+/* Album table */
+.dashboard-album-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.dashboard-album-table thead {
+  background: #f5f5f5;
+}
+
+.dashboard-album-table th,
+.dashboard-album-table td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid #eee;
+}
+
+.dashboard-album-table th {
+  font-weight: 600;
+  color: #555;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.dashboard-album-table tbody tr:hover {
+  background: #fafafa;
+}
+
+.dashboard-album-table td.text-center {
+  text-align: center;
+}
+
+.dashboard-album-table td.text-right {
+  text-align: right;
+}
+
+.dashboard-album-table a {
+  color: #0069d9;
+  text-decoration: none;
+}
+
+.dashboard-album-table a:hover {
+  text-decoration: underline;
+}
+
+/* Empty state */
+.dashboard-empty {
+  padding: 3rem 2rem;
+  text-align: center;
+  color: #666;
+}
+
+.dashboard-empty h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+  color: #333;
+}
+
+.dashboard-empty p {
+  margin: 0 0 1.5rem;
+}
+
+.dashboard-empty .button {
+  display: inline-block;
+  padding: 0.625rem 1.25rem;
+  background: #0069d9;
+  color: #fff;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 500;
+  transition: background 0.15s;
+}
+
+.dashboard-empty .button:hover {
+  background: #0056b3;
+  color: #fff;
+  text-decoration: none;
+}
+
+/* Responsive */
+@media (max-width: 899px) {
+  .dashboard-sidebar {
+    position: static;
+  }
+  
+  .stat-card {
+    min-width: calc(50% - 0.5rem);
+  }
+}
+
+@media (max-width: 600px) {
+  .dashboard-stats {
+    flex-direction: column;
+  }
+  
+  .stat-card {
+    min-width: 100%;
+  }
+  
+  .action-row {
+    flex-direction: column;
+  }
+  
+  .action-link {
+    width: 100%;
+    justify-content: center;
+  }
+}

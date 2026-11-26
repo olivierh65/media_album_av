@@ -44,6 +44,9 @@ media_album_av.settings:
     grouping_config_field:
       type: string
       label: 'Grouping configuration field'
+    prefered_thumbnail_storage:
+      type: string
+      label: 'Preferred thumbnail storage'
     export_retention_hours:
       type: integer
       label: 'Export retention (hours)'

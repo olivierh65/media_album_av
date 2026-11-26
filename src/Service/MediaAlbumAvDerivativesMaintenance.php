@@ -107,7 +107,9 @@ class MediaAlbumAvDerivativesMaintenance {
         continue;
       }
 
-      $file = $media->get($source_field)->entity;
+      /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
+      $item = $media->get($source_field)->first();
+      $file = $item ? $item->entity : NULL;
       if (!$file instanceof FileInterface) {
         continue;
       }

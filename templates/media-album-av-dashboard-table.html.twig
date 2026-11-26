@@ -1,0 +1,59 @@
+{#
+/**
+ * @file
+ * Template for album list table in dashboard.
+ *
+ * Available variables:
+ * - albums: Array of album details
+ *   - nid: Node ID
+ *   - title: Album title
+ *   - media_count: Number of media in album
+ *   - event: Event term label
+ *   - category: Category term label
+ *   - created: Creation timestamp
+ *   - url: Canonical URL
+ *   - edit_url: Light-table editor URL
+ *   - view_url: Fancybox frontend URL
+ *   - edit_text: Translated text for edit action
+ *   - view_text: Translated text for view action
+ */
+#}
+<table class="dashboard-album-table">
+  <thead>
+    <tr>
+      <th>{{ 'Album'|t }}</th>
+      <th>{{ 'Media'|t }}</th>
+      <th>{{ 'Event'|t }}</th>
+      <th>{{ 'Category'|t }}</th>
+      <th>{{ 'Created'|t }}</th>
+      <th>{{ 'Actions'|t }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for album in albums %}
+      <tr>
+        <td>
+          <a href="{{ album.url }}">{{ album.title }}</a>
+        </td>
+        <td class="text-center">{{ album.media_count }}</td>
+        <td>{{ album.event|default('—') }}</td>
+        <td>{{ album.category|default('—') }}</td>
+        <td class="text-right">{{ album.created|date('d/m/Y H:i') }}</td>
+        <td class="text-center">
+          <div class="album-actions">
+            <a href="{{ album.edit_url }}" class="action-btn action-btn--edit" title="{{ 'Gestion (Light-table)'|t }}">
+              <span class="action-icon" data-icon="table"></span>
+              <span class="action-text">{{ 'Gestion'|t }}</span>
+            </a>
+            {% if album.view_url %}
+              <a href="{{ album.view_url }}" class="action-btn action-btn--view" title="{{ 'Voir (Frontend)'|t }}">
+                <span class="action-icon" data-icon="eye"></span>
+                <span class="action-text">{{ 'Voir'|t }}</span>
+              </a>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>

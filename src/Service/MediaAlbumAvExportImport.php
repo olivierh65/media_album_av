@@ -3,6 +3,7 @@
 namespace Drupal\media_album_av\Service;
 
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Field\EntityReferenceFieldItemInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\file\FileInterface;
@@ -30,21 +31,21 @@ class MediaAlbumAvExportImport {
    *
    * @var \Drupal\Core\Entity\EntityTypeManagerInterface
    */
-  protected $entityTypeManager;
+  protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
    * The file system service.
    *
    * @var \Drupal\Core\File\FileSystemInterface
    */
-  protected $fileSystem;
+  protected FileSystemInterface $fileSystem;
 
   /**
    * The logger.
    *
-   * @var \Drupal\Core\Logger\LoggerInterface
+   * @var \Psr\Log\LoggerInterface
    */
-  protected $logger;
+  protected LoggerInterface $logger;
 
   /**
    * Ensures a directory URI exists and is writable.
@@ -145,15 +146,26 @@ class MediaAlbumAvExportImport {
     $this->state = $state ?? \Drupal::state();
   }
 
-  /**
-   * Prepares an export package (directories + manifest skeleton).
+/**
+   * Prepares the export manifest skeleton for an album node.
    *
    * @param int $nid
    *   Album node ID.
    * @param string $destination
    *   Destination directory URI.
    *
-   * @return array|null
+   * @return array{
+   *   version: int,
+   *   nid: int,
+   *   album: array<string, mixed>,
+   *   terms: array<string>,
+   *   term_paths: array<int, string>,
+   *   mids: array<int>,
+   *   medias: array,
+   *   destination: string,
+   *   files: array,
+   *   parts: int
+   * }|null
    *   Manifest skeleton with album, terms and media IDs, or NULL on failure.
    */
   public function prepareExport(int $nid, string $destination): ?array {
@@ -238,7 +250,18 @@ class MediaAlbumAvExportImport {
   /**
    * Finalizes an export: writes the manifest and creates the archive.
    *
-   * @param array $manifest
+   * @param array{
+   *   version: int,
+   *   nid: int,
+   *   album: array<string, mixed>,
+   *   terms: array<string>,
+   *   term_paths: array<int, string>,
+   *   mids: array<int>,
+   *   medias: array,
+   *   destination: string,
+   *   files: array,
+   *   parts: int
+   * } $manifest
    *   Manifest built by prepareExport() + exportSingleMedia().
    * @param int $part_size
    *   Optional split size in bytes. 0 = single .zip archive. When > 0 and the
@@ -250,7 +273,13 @@ class MediaAlbumAvExportImport {
    *   memory/timeout blowup) and the temporary:// issue (parts live under
    *   private://album-export, streamed by Drupal).
    *
-   * @return array
+   * @return array{
+   *   terms: int,
+   *   archive: string|null,
+   *   archives: array<string>,
+   *   multipart: bool,
+   *   part_size: int
+   * }
    *   Statistics: terms, archive (first URI for BC), archives (all URIs),
    *   multipart (bool), part_size.
    */
@@ -501,10 +530,18 @@ class MediaAlbumAvExportImport {
   /**
    * Prepares an import: extracts the archive and maps taxonomy terms.
    *
-   * @param string $source
-   *   Package directory URI or .zip archive URI.
+   * @param string|array $source
+   *   Package directory URI or .zip archive URI, or array of part URIs.
+   * @param string|null $staging_scheme
+   *   Staging scheme URI.
    *
-   * @return array|null
+   * @return array{
+   *   source_dir: string,
+   *   manifest: array,
+   *   tid_map: array<int, int>,
+   *   mid_map: array<int, int>,
+   *   files: array<string, mixed>,
+   * }|null
    *   Import state (source dir, manifest, tid_map), or NULL on failure.
    */
   public function prepareImport(string|array $source, ?string $staging_scheme = NULL): ?array {
@@ -602,10 +639,16 @@ class MediaAlbumAvExportImport {
   /**
    * Finalizes an import by recreating the album node.
    *
-   * @param array $state
+   * @param array{
+   *   source_dir: string,
+   *   manifest: array,
+   *   tid_map: array<int, int>,
+   *   mid_map: array<int, int>,
+   *   files: array<string, mixed>,
+   * } $state
    *   Import state from prepareImport() + importSingleMedia().
    *
-   * @return array
+   * @return array{nid: int, errors: int}
    *   Statistics: nid, errors.
    */
   public function finalizeImport(array $state): array {
@@ -676,10 +719,10 @@ class MediaAlbumAvExportImport {
    *
    * @param string $extract_dir
    *   Extracted package directory URI.
-   * @param array $mid_map
+   * @param array<int, int> $mid_map
    *   Map old mid => new mid built by importSingleMediaFromDir().
    *
-   * @return array
+   * @return array{nid: int, errors: int}
    *   Statistics: nid, errors.
    */
   public function finalizeImportFromDir(string $extract_dir, array $mid_map): array {
@@ -1657,7 +1700,9 @@ class MediaAlbumAvExportImport {
     }
 
     // Copy source file.
-    $file = $media->get($source_field)->entity;
+    /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
+    $item = $media->get($source_field)->first();
+    $file = $item ? $item->entity : NULL;
     if ($file instanceof FileInterface && file_exists($file->getFileUri())) {
       $relative = 'source-' . $media->id() . '-' . basename($file->getFileUri());
       if (@copy($file->getFileUri(), $files_dir . '/' . $relative)) {
@@ -1667,7 +1712,9 @@ class MediaAlbumAvExportImport {
 
     // Copy thumbnail file.
     if ($media->hasField('thumbnail') && !$media->get('thumbnail')->isEmpty()) {
-      $thumbnail = $media->get('thumbnail')->entity;
+      /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $thumb_item */
+      $thumb_item = $media->get('thumbnail')->first();
+      $thumbnail = $thumb_item ? $thumb_item->entity : NULL;
       if ($thumbnail instanceof FileInterface && file_exists($thumbnail->getFileUri())) {
         $relative = 'thumbnail-' . $media->id() . '-' . basename($thumbnail->getFileUri());
         if (@copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
@@ -1733,6 +1780,12 @@ class MediaAlbumAvExportImport {
 
   /**
    * Returns term info with vocabulary and full path.
+   *
+   * @return array{
+   *   tid: int,
+   *   vocabulary: string,
+   *   path: string
+   * }|null
    */
   protected function getTermPath(int $tid): ?array {
     $term = $this->entityTypeManager->getStorage('taxonomy_term')->load($tid);

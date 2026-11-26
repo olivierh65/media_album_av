@@ -3,6 +3,10 @@ services:
     parent: logger.channel_base
     arguments: ['media_album_av']
 
+  media_album_av.secure_token:
+    class: Drupal\media_album_av\Service\SecureTokenService
+    arguments: ['@private_key']
+
   media_album_av.album_config:
     class: Drupal\media_album_av\Service\AlbumConfigService
     arguments: ['@config.factory']
@@ -13,7 +17,7 @@ services:
 
   media_album_av.file_inspector:
     class: Drupal\media_album_av\Service\MediaAlbumAvFileInspector
-    arguments: ['@entity_type.manager']
+    arguments: ['@entity_type.manager', '@stream_wrapper_manager', '@config.factory', '@logger.factory', '@s3fs']
 
   media_album_av.integrity_checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker

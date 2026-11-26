@@ -1,0 +1,55 @@
+media_album_av.dashboard:
+  route_name: media_album_av.dashboard
+  title: 'Dashboard'
+  base_route: media_album_av.dashboard
+  weight: -10
+
+media_album_av.settings:
+  route_name: media_album_av.settings
+  title: 'Settings'
+  base_route: media_album_av.dashboard
+  weight: -5
+
+media_album_av.create_album:
+  route_name: media_album_av.create_album
+  title: 'Create Album'
+  base_route: media_album_av.dashboard
+  weight: -4
+
+media_album_av.repair_references:
+  route_name: media_album_av.repair_references
+  title: 'Repair'
+  base_route: media_album_av.dashboard
+  weight: -3
+
+media_album_av.check_albums:
+  route_name: media_album_av.check_albums
+  title: 'Check References'
+  base_route: media_album_av.dashboard
+  weight: -2
+
+media_album_av.migrate_storage:
+  route_name: media_album_av.migrate_storage
+  title: 'Migrate Storage'
+  base_route: media_album_av.dashboard
+  weight: -1
+
+media_album_av.export_import:
+  route_name: media_album_av.export_import
+  title: 'Export / Import'
+  base_route: media_album_av.dashboard
+  weight: 0
+
+media_album_av.gallery:
+  route_name: media_album_fancybox.menu_open
+  route_parameters:
+    term_id: 'all'
+  title: 'All Albums (Frontend)'
+  base_route: media_album_av.dashboard
+  weight: 1
+
+media_album_av.editor:
+  route_name: view.media_album_av_editor.page_1
+  title: 'Gérer les albums'
+  base_route: media_album_av.dashboard
+  weight: 2

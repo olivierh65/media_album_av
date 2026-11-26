@@ -1,0 +1,5 @@
+services:
+  media_album_av.drush.uninstall_command:
+    class: Drupal\media_album_av\Command\UninstallCommand
+    tags:
+      - { name: drush.command }

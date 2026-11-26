@@ -19,14 +19,14 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    *
    * @var \Drupal\Core\Entity\EntityTypeManagerInterface
    */
-  protected $entityTypeManager;
+  protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
    * The entity field manager.
    *
    * @var \Drupal\Core\Entity\EntityFieldManagerInterface
    */
-  protected $entityFieldManager;
+  protected EntityFieldManagerInterface $entityFieldManager;
 
   /**
    * Constructs a MediaAlbumAvSettingsForm object.
@@ -44,7 +44,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * {@inheritdoc}
    */
-  public static function create(ContainerInterface $container) {
+  public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('entity_type.manager'),
       $container->get('entity_field.manager')
@@ -53,22 +53,28 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
 
   /**
    * {@inheritdoc}
+   *
+   * @return array<string>
    */
-  protected function getEditableConfigNames() {
+  protected function getEditableConfigNames(): array {
     return ['media_album_av.settings'];
   }
 
   /**
    * {@inheritdoc}
    */
-  public function getFormId() {
+  public function getFormId(): string {
     return 'media_album_av_settings_form';
   }
 
   /**
    * {@inheritdoc}
+   *
+   * @param array<string, mixed> $form
+   *
+   * @return array<string, mixed>
    */
-  public function buildForm(array $form, FormStateInterface $form_state) {
+  public function buildForm(array $form, FormStateInterface $form_state): array {
     $config = $this->config('media_album_av.settings');
     $field_manager = $this->entityFieldManager;
 
@@ -224,7 +230,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $form['album']['prefered_storage_location'] = [
       '#type' => 'select',
       '#title' => $this->t('Preferred Storage Location'),
-      '#description' => $this->t('Select the storage location for media files. Albumav requires the Media Album S3 module and serves files through Drupal, never through a direct S3 URL.'),
+      '#description' => $this->t('Default storage location for media files. Each album can override this in its creation/edit form. Albumav requires the Media Album S3 module and serves files through Drupal, never through a direct S3 URL.'),
       '#options' => $storage_options,
       '#default_value' => $config->get('prefered_storage_location') ?? 'private',
       '#required' => FALSE,
@@ -237,9 +243,9 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $form['album']['thumbnail_storage'] = [
       '#type' => 'select',
       '#title' => $this->t('Thumbnail Storage'),
-      '#description' => $this->t('Select where generated thumbnails are stored. This setting is used when the Media Album S3 module is enabled.'),
+      '#description' => $this->t('Default location for generated thumbnails and image style derivatives. Each album can override this in its creation/edit form. This setting is used when the Media Album S3 module is enabled.'),
       '#options' => $thumbnail_storage_options,
-      '#default_value' => $this->getThumbnailStorage(),
+      '#default_value' => $config->get('prefered_thumbnail_storage') ?? 'local',
       '#required' => FALSE,
     ];
 
@@ -450,7 +456,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return string
    *   The default author field name, or empty string if none.
    */
-  private function getDefaultAuthorField($media_type_id) {
+  private function getDefaultAuthorField(string $media_type_id): string {
     $defaults = [
       'media_album_av_photo' => 'field_media_album_av_author',
       'media_album_av_video' => 'field_media_album_av_author',
@@ -462,10 +468,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * Get text/string fields available in the media_album_av node.
    *
-   * @return array
+   * @return array<string, string>
    *   Array of field names suitable for storing authors.
    */
-  private function getNodeAuthorFields(string $content_type = 'media_album_av') {
+  private function getNodeAuthorFields(string $content_type = 'media_album_av'): array {
     $field_manager = $this->entityFieldManager;
     $node_fields = $field_manager->getFieldDefinitions('node', $content_type);
     $field_options = [];
@@ -492,7 +498,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return string
    *   The default category field name, or empty string if none.
    */
-  private function getDefaultCategoryField($media_type_id) {
+  private function getDefaultCategoryField(string $media_type_id): string {
     $defaults = [
       'media_album_av_photo' => 'field_media_album_av_category',
       'media_album_av_video' => 'field_media_album_av_category',
@@ -504,10 +510,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * Get the media bundle types accepted by the media_album_av node type.
    *
-   * @return array
+   * @return array<string>
    *   Array of accepted media bundle IDs.
    */
-  private function getAcceptedMediaBundles() {
+  private function getAcceptedMediaBundles(): array {
     $field_manager = $this->entityFieldManager;
 
     // Get field definitions for the media_album_av node type.
@@ -533,8 +539,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
 
   /**
    * {@inheritdoc}
+   *
+   * @param array<string, mixed> $form
    */
-  public function submitForm(array &$form, FormStateInterface $form_state) {
+  public function submitForm(array &$form, FormStateInterface $form_state): void {
     $config = $this->config('media_album_av.settings');
     $values = $form_state->getValues();
 
@@ -554,7 +562,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('prefered_media_directory', $values['album']['prefered_media_directory']);
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));
-    $this->setThumbnailStorage($values['album']['thumbnail_storage'] ?? 'local');
+    $config->set('prefered_thumbnail_storage', $values['album']['thumbnail_storage'] ?? 'local');
     $this->applyStorageLocation($values['album']['prefered_storage_location'] ?? 'private');
 
     // Extract the author_fields from the nested structure.
@@ -607,10 +615,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * Get available content types.
    *
-   * @return array
+   * @return array<string, string>
    *   Array of content type options.
    */
-  private function getContentTypes() {
+  private function getContentTypes(): array {
     $options = [];
     $content_types = $this->entityTypeManager->getStorage('node_type')->loadMultiple();
 
@@ -624,10 +632,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * Get available vocabularies.
    *
-   * @return array
+   * @return array<string, string>
    *   Array of vocabulary options.
    */
-  private function getVocabularies() {
+  private function getVocabularies(): array {
     $options = [];
     $vocabularies = $this->entityTypeManager->getStorage('taxonomy_vocabulary')->loadMultiple();
 
@@ -638,16 +646,16 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     return $options;
   }
 
-  /**
-   * Get media types filtered by MIME type category.
+/**
+   * Get media types by MIME category.
    *
    * @param string $category
    *   The MIME category (e.g., 'image', 'video').
    *
-   * @return array
+   * @return array<string, string>
    *   Array of media type options matching the category.
    */
-  private function getMediaTypesByCategory($category) {
+  private function getMediaTypesByCategory(string $category): array {
     $options = [];
     $media_types = $this->entityTypeManager->getStorage('media_type')->loadMultiple();
 
@@ -674,10 +682,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   /**
    * Get available stream wrappers.
    *
-   * @return array
+   * @return array<string, string>
    *   Array of stream wrapper options.
    */
-  private function getStreamWrappers() {
+  private function getStreamWrappers(): array {
     $options = [];
     $stream_wrappers = \Drupal::service('stream_wrapper_manager')->getWrappers(StreamWrapperInterface::VISIBLE);
 
@@ -687,38 +695,6 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     }
 
     return $options;
-  }
-
-  /**
-   * Gets the configured thumbnail storage mode.
-   *
-   * @return string
-   *   "local" or "s3".
-   */
-  private function getThumbnailStorage(): string {
-    if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
-      return \Drupal::service('media_album_s3.thumbnail_storage')->getMode();
-    }
-
-    return \Drupal::config('media_album_s3.settings')->get('thumbnail_storage') ?? 'local';
-  }
-
-  /**
-   * Saves the thumbnail storage mode when Media Album S3 is available.
-   *
-   * @param string $mode
-   *   "local" or "s3".
-   */
-  private function setThumbnailStorage(string $mode): void {
-    if (!in_array($mode, ['local', 's3'], TRUE)) {
-      $mode = 'local';
-    }
-
-    if (\Drupal::moduleHandler()->moduleExists('media_album_s3')) {
-      \Drupal::configFactory()->getEditable('media_album_s3.settings')
-        ->set('thumbnail_storage', $mode)
-        ->save();
-    }
   }
 
   /**
@@ -749,13 +725,13 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     }
   }
 
-  /**
-   * Get string_long fields from the media_album_av node type.
+/**
+   * Get string_long fields available in the media_album_av node.
    *
-   * @return array
+   * @return array<string, string>
    *   Array of string_long field options.
    */
-  private function getNodeStringLongFields() {
+  private function getNodeStringLongFields(): array {
     $options = [];
 
     $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', 'media_album_av');

@@ -36,21 +36,21 @@ class MediaAlbumAvFileSaver {
    *
    * @var \Drupal\Core\Entity\EntityTypeManagerInterface
    */
-  protected $entityTypeManager;
+  protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
    * The file system service.
    *
    * @var \Drupal\Core\File\FileSystemInterface
    */
-  protected $fileSystem;
+  protected FileSystemInterface $fileSystem;
 
   /**
    * The logger.
    *
-   * @var \Drupal\Core\Logger\LoggerInterface
+   * @var \Psr\Log\LoggerInterface
    */
-  protected $logger;
+  protected LoggerInterface $logger;
 
   /**
    * Constructs a MediaAlbumAvFileSaver.
@@ -240,13 +240,13 @@ class MediaAlbumAvFileSaver {
     }
   }
 
-  /**
-   * Creates a Media entity referencing existing File entities.
+/**
+   * Creates a Media entity from pre-created File entities.
    *
    * @param string $bundle
-   *   Media bundle.
+   *   Media bundle (e.g., 'media_album_av_photo').
    * @param string $name
-   *   Media label.
+   *   Media name.
    * @param int $status
    *   Published status (0/1).
    * @param string $source_field
@@ -255,7 +255,7 @@ class MediaAlbumAvFileSaver {
    *   Source file id.
    * @param int|null $thumbnail_fid
    *   Optional thumbnail file id.
-   * @param array $fields
+   * @param array<string, mixed> $fields
    *   Optional extra field values (already remapped).
    *
    * @return \Drupal\media\MediaInterface|null
@@ -319,12 +319,16 @@ class MediaAlbumAvFileSaver {
    *   Published status.
    * @param string $source_field
    *   Source field name.
-   * @param array $fields
+   * @param array<string, mixed> $fields
    *   Extra field values (already remapped).
    * @param bool $replace
    *   Reuse existing File entities for the same URIs (idempotent reimport).
    *
-   * @return array
+   * @return array{
+   *   file: \Drupal\file\FileInterface|null,
+   *   thumbnail_file: \Drupal\file\FileInterface|null,
+   *   media: \Drupal\media\MediaInterface|null
+   * }
    *   ['file' => FileInterface|null, 'thumbnail_file' => FileInterface|null,
    *   'media' => MediaInterface|null].
    */

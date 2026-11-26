@@ -45,9 +45,9 @@ class MediaAlbumAvStorageMigration {
   /**
    * The logger.
    *
-   * @var \Drupal\Core\Logger\LoggerInterface
+   * @var \Psr\Log\LoggerInterface
    */
-  protected $logger;
+  protected LoggerInterface $logger;
 
   /**
    * Constructs a MediaAlbumAvStorageMigration object.
@@ -206,7 +206,9 @@ class MediaAlbumAvStorageMigration {
         return $result;
       }
 
-      $file = $media->get($source_field)->entity;
+      /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
+      $item = $media->get($source_field)->first();
+      $file = $item ? $item->entity : NULL;
       if (!$file instanceof FileInterface) {
         return $result;
       }
@@ -295,7 +297,9 @@ class MediaAlbumAvStorageMigration {
       return FALSE;
     }
 
-    $thumbnail = $media->get('thumbnail')->entity;
+    /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
+    $item = $media->get('thumbnail')->first();
+    $thumbnail = $item ? $item->entity : NULL;
     if (!$thumbnail instanceof FileInterface) {
       return FALSE;
     }
@@ -305,7 +309,9 @@ class MediaAlbumAvStorageMigration {
     $source_config = $media->getSource()->getConfiguration();
     $source_field = $source_config['source_field'] ?? NULL;
     if ($source_field && $media->hasField($source_field) && !$media->get($source_field)->isEmpty()) {
-      $source_file = $media->get($source_field)->entity;
+      /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $source_item */
+      $source_item = $media->get($source_field)->first();
+      $source_file = $source_item ? $source_item->entity : NULL;
       if ($source_file instanceof FileInterface && $source_file->id() === $thumbnail->id()) {
         return FALSE;
       }

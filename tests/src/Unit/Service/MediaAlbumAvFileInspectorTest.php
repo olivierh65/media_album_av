@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Drupal\Tests\media_album_av\Unit\Service;
 
 use Drupal\Component\DependencyInjection\Container;
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\Core\Url;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av\Service\MediaAlbumAvFileInspector;
+use Drupal\s3fs\S3fsServiceInterface;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -34,13 +37,25 @@ class MediaAlbumAvFileInspectorTest extends UnitTestCase {
     parent::setUp();
 
     $entity_type_manager = $this->createMock(EntityTypeManagerInterface::class);
-    $this->inspector = new MediaAlbumAvFileInspector($entity_type_manager);
+    $stream_wrapper_manager = $this->createMock(StreamWrapperManagerInterface::class);
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $s3fs_service = $this->createMock(\Drupal\s3fs\S3fsServiceInterface::class);
 
-    // Non-S3 stream wrapper: isS3Uri() must return FALSE.
-    $stream_wrappers = $this->createMock(StreamWrapperManagerInterface::class);
-    $stream_wrappers->method('getViaUri')->willReturn(NULL);
+    $stream_wrapper_manager->method('getViaUri')->willReturn(NULL);
+    $logger_factory->method('get')->willReturn($this->createMock(\Psr\Log\LoggerInterface::class));
+    $config_factory->method('get')->willReturn($this->createMock(\Drupal\Core\Config\Config::class));
+
+    $this->inspector = new MediaAlbumAvFileInspector(
+      $entity_type_manager,
+      $stream_wrapper_manager,
+      $config_factory,
+      $logger_factory,
+      $s3fs_service,
+    );
+
     $container = new Container();
-    $container->set('stream_wrapper_manager', $stream_wrappers);
+    $container->set('stream_wrapper_manager', $stream_wrapper_manager);
     \Drupal::setContainer($container);
   }
 

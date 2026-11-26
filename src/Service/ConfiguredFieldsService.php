@@ -14,7 +14,7 @@ class ConfiguredFieldsService {
    *
    * @var \Drupal\Core\Config\ConfigFactoryInterface
    */
-  protected $configFactory;
+  protected ConfigFactoryInterface $configFactory;
 
   /**
    * Constructs the ConfiguredFieldsService.
@@ -35,7 +35,7 @@ class ConfiguredFieldsService {
    * @return string|null
    *   The category field name, or NULL if not configured.
    */
-  public function getCategoryField($media_type_id) {
+  public function getCategoryField(string $media_type_id): ?string {
     $config = $this->configFactory->get('media_album_av.settings');
     $category_fields = $config->get('category_fields') ?? [];
 
@@ -62,10 +62,10 @@ class ConfiguredFieldsService {
    * @param string $media_type_id
    *   The media type ID (e.g., 'media_album_av_photo').
    *
-   * @return array|null
+   * @return array{field_name: string, autocreate: bool}|null
    *   Category field configuration array with 'field_name' and 'autocreate' keys.
    */
-  public function getCategoryFieldConfig($media_type_id) {
+  public function getCategoryFieldConfig(string $media_type_id): ?array {
     $config = $this->configFactory->get('media_album_av.settings');
     $category_fields = $config->get('category_fields') ?? [];
 
@@ -104,7 +104,7 @@ class ConfiguredFieldsService {
    * @return string|null
    *   The author field name, or NULL if not configured.
    */
-  public function getAuthorField($media_type_id) {
+  public function getAuthorField(string $media_type_id): ?string {
     $config = $this->configFactory->get('media_album_av.settings');
     $author_fields = $config->get('author_fields') ?? [];
 
@@ -134,7 +134,7 @@ class ConfiguredFieldsService {
    * @return bool
    *   TRUE if autocreate is enabled, FALSE otherwise.
    */
-  public function isCategoryAutocreateEnabled($media_type_id) {
+  public function isCategoryAutocreateEnabled(string $media_type_id): bool {
     $config = $this->configFactory->get('media_album_av.settings');
     $category_fields = $config->get('category_fields') ?? [];
 

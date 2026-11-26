@@ -3,13 +3,10 @@
 namespace Drupal\media_album_av\Form;
 
 use Drupal\Core\Url;
-use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
-use Drupal\Core\Logger\LoggerChannelFactoryInterface;
-use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -24,49 +21,28 @@ class CreateAlbumForm extends FormBase {
    *
    * @var \Drupal\Core\Entity\EntityTypeManagerInterface
    */
-  protected $entityTypeManager;
+  protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
    * The entity field manager.
    *
    * @var \Drupal\Core\Entity\EntityFieldManagerInterface
    */
-  protected $entityFieldManager;
-
-  /**
-   * The messenger service.
-   *
-   * @var \Drupal\Core\Messenger\MessengerInterface
-   */
-  protected $messenger;
+  protected EntityFieldManagerInterface $entityFieldManager;
 
   /**
    * The renderer service.
    *
    * @var \Drupal\Core\Render\RendererInterface
    */
-  protected $renderer;
+  protected RendererInterface $renderer;
 
   /**
    * The album config service.
    *
    * @var \Drupal\media_album_av\Service\AlbumConfigService
    */
-  protected $albumConfig;
-
-  /**
-   * The config factory.
-   *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
-   */
-  protected $configFactory;
-
-  /**
-   * The logger factory.
-   *
-   * @var \Drupal\Core\Logger\LoggerChannelFactoryInterface
-   */
-  protected $loggerFactory;
+  protected AlbumConfigService $albumConfig;
 
   /**
    * Constructs a CreateAlbumForm object.
@@ -75,47 +51,32 @@ class CreateAlbumForm extends FormBase {
    *   The entity type manager.
    * @param \Drupal\Core\Entity\EntityFieldManagerInterface $entity_field_manager
    *   The entity field manager.
-   * @param \Drupal\Core\Messenger\MessengerInterface $messenger
-   *   The messenger service.
    * @param \Drupal\Core\Render\RendererInterface $renderer
    *   The renderer service.
    * @param \Drupal\media_album_av\Service\AlbumConfigService $album_config
    *   The album config service.
-   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
-   *   The config factory.
-   * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $logger_factory
-   *   The logger factory.
    */
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
     EntityFieldManagerInterface $entity_field_manager,
-    MessengerInterface $messenger,
     RendererInterface $renderer,
     AlbumConfigService $album_config,
-    ConfigFactoryInterface $config_factory,
-    LoggerChannelFactoryInterface $logger_factory,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->entityFieldManager = $entity_field_manager;
-    $this->messenger = $messenger;
     $this->renderer = $renderer;
     $this->albumConfig = $album_config;
-    $this->configFactory = $config_factory;
-    $this->loggerFactory = $logger_factory;
   }
 
   /**
    * {@inheritdoc}
    */
-  public static function create(ContainerInterface $container) {
+  public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('entity_type.manager'),
       $container->get('entity_field.manager'),
-      $container->get('messenger'),
       $container->get('renderer'),
       $container->get('media_album_av.album_config'),
-      $container->get('config.factory'),
-      $container->get('logger.factory')
     );
   }
 
@@ -235,6 +196,46 @@ class CreateAlbumForm extends FormBase {
       '#default_value' => $default_thumbnail_style,
       '#required' => FALSE,
       '#description' => $this->t('Style applied to thumbnails in the album gallery.'),
+    ];
+
+    // ==========================================
+    // 1b. MEDIA STORAGE (per album)
+    // ==========================================
+    $form['media_storage'] = [
+      '#type' => 'fieldset',
+      '#title' => $this->t('Media Storage'),
+      '#description' => $this->t('Choose where the media files and their generated derivatives are stored for this album. The defaults come from the module settings.'),
+      '#collapsible' => FALSE,
+    ];
+
+    $storage_location_options = $this->getStorageLocationOptions();
+    $default_storage_location = $this->albumConfig->getPreferredStorageLocation();
+    if (!isset($storage_location_options[$default_storage_location])) {
+      $default_storage_location = 'private';
+    }
+
+    $form['media_storage']['storage_location'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Media storage location'),
+      '#options' => $storage_location_options,
+      '#default_value' => $default_storage_location,
+      '#required' => FALSE,
+      '#description' => $this->t('Where media files uploaded to this album are stored. "Album S3" (albumav://) requires the Media Album S3 module and is always served through Drupal, never through a direct S3 URL.'),
+    ];
+
+    $thumbnail_storage_options = $this->getThumbnailStorageOptions();
+    $default_thumbnail_storage = $this->albumConfig->getPreferredThumbnailStorage();
+    if (!isset($thumbnail_storage_options[$default_thumbnail_storage])) {
+      $default_thumbnail_storage = 'local';
+    }
+
+    $form['media_storage']['thumbnail_storage'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Derivatives storage'),
+      '#options' => $thumbnail_storage_options,
+      '#default_value' => $default_thumbnail_storage,
+      '#required' => FALSE,
+      '#description' => $this->t('Where generated thumbnails and image style derivatives for this album are stored.'),
     ];
 
     // ==========================================
@@ -449,7 +450,7 @@ class CreateAlbumForm extends FormBase {
    */
   private function getDirectoryVocabulary() {
     try {
-      $config = $this->configFactory->get('media_directories.settings');
+      $config = $this->config('media_directories.settings');
       $directory_taxonomy = $config->get('directory_taxonomy');
 
       if (!$directory_taxonomy) {
@@ -504,14 +505,14 @@ class CreateAlbumForm extends FormBase {
 
       // Validate that we have selected terms if vocabularies are configured.
       if ($event_vocab && !$event_id) {
-        $this->messenger->addError(
+        $this->messenger()->addError(
           $this->t('Please select an Event from the taxonomy tree.')
         );
         return;
       }
 
       if (!$directory_selected) {
-        $this->messenger->addError(
+        $this->messenger()->addError(
           $this->t('Please select a storage directory.')
         );
         return;
@@ -552,6 +553,26 @@ class CreateAlbumForm extends FormBase {
         ];
       }
 
+      // Per-album storage policy. Empty or invalid values fall back to the
+      // global defaults through the album storage resolver.
+      $storage_location = $values['media_storage']['storage_location'] ?? '';
+      $storage_field = $this->albumConfig->getStorageField();
+      if (in_array($storage_location, array_keys($this->getStorageLocationOptions()), TRUE)
+        && $this->nodeHasField($content_type, $storage_field)) {
+        $node_data[$storage_field] = [
+          'value' => $storage_location,
+        ];
+      }
+
+      $thumbnail_storage = $values['media_storage']['thumbnail_storage'] ?? '';
+      $thumbnail_storage_field = $this->albumConfig->getThumbnailStorageField();
+      if (in_array($thumbnail_storage, array_keys($this->getThumbnailStorageOptions()), TRUE)
+        && $this->nodeHasField($content_type, $thumbnail_storage_field)) {
+        $node_data[$thumbnail_storage_field] = [
+          'value' => $thumbnail_storage,
+        ];
+      }
+
       $grouping_config_field = $this->getGroupingConfigField();
       $grouping_config_values = [];
       if (!empty($values['album_info']['caption_field'])) {
@@ -583,7 +604,7 @@ class CreateAlbumForm extends FormBase {
 
       $node->save();
 
-      $this->messenger->addMessage(
+      $this->messenger()->addMessage(
         $this->t('Album "@title" has been created successfully.', [
           '@title' => $values['album_info']['title'],
         ])
@@ -594,7 +615,7 @@ class CreateAlbumForm extends FormBase {
       ]);
     }
     catch (\Exception $e) {
-      $this->messenger->addError(
+      $this->messenger()->addError(
         $this->t('Error creating album: @error', [
           '@error' => $e->getMessage(),
         ])
@@ -688,13 +709,75 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
+   * Get the available media storage location options.
+   *
+   * "Album S3" (albumav://) is only offered when the Media Album S3 module is
+   * enabled, because the stream wrapper is provided by that module.
+   *
+   * @return array
+   *   Storage scheme options keyed by scheme.
+   */
+  private function getStorageLocationOptions(): array {
+    $options = [
+      'public' => $this->t('Public files (public://)'),
+      'private' => $this->t('Private files (private://)'),
+    ];
+
+    if (\Drupal::moduleHandler()->moduleExists('media_album_s3')) {
+      $options['albumav'] = $this->t('Album S3 (albumav://)');
+    }
+
+    return $options;
+  }
+
+  /**
+   * Get the available derivative storage options.
+   *
+   * "S3 albumav" is only offered when the Media Album S3 module is enabled.
+   *
+   * @return array
+   *   Derivative storage options keyed by mode ("local" or "s3").
+   */
+  private function getThumbnailStorageOptions(): array {
+    $options = [
+      'local' => $this->t('Local private files (private://albumav_thumbnails)'),
+    ];
+
+    if (\Drupal::moduleHandler()->moduleExists('media_album_s3')) {
+      $options['s3'] = $this->t('S3 albumav (albumav://thumbnails)');
+    }
+
+    return $options;
+  }
+
+  /**
+   * Checks whether a node bundle has a given field.
+   *
+   * @param string $content_type
+   *   The node content type machine name.
+   * @param string $field_name
+   *   The field machine name.
+   *
+   * @return bool
+   *   TRUE when the field exists on the bundle.
+   */
+  private function nodeHasField(string $content_type, string $field_name): bool {
+    if ($field_name === '') {
+      return FALSE;
+    }
+
+    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
+    return isset($field_definitions[$field_name]);
+  }
+
+  /**
    * Resolve grouping configuration field name from settings.
    *
    * @return string
    *   Grouping configuration field machine name.
    */
   private function getGroupingConfigField(): string {
-    return $this->configFactory->get('media_album_av.settings')->get('grouping_config_field')
+    return $this->config('media_album_av.settings')->get('grouping_config_field')
       ?? 'field_media_album_av_grouping';
   }
 
@@ -824,7 +907,7 @@ class CreateAlbumForm extends FormBase {
       }
       catch (\Exception $e) {
         // Log but don't fail the whole operation.
-        $this->loggerFactory->get('media_album_av')->error(
+        $this->getLogger('media_album_av')->error(
           'Error updating taxonomy term parent: @error',
           ['@error' => $e->getMessage()]
         );

@@ -2,11 +2,17 @@
 
 namespace Drupal\media_album_av\Service;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Field\EntityReferenceFieldItemInterface;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Site\Settings;
 use Drupal\Core\StreamWrapper\StreamWrapperManager;
+use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
+use Drupal\s3fs\S3fsServiceInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Inspects media source files, including real S3 existence.
@@ -26,6 +32,26 @@ class MediaAlbumAvFileInspector {
    * The entity type manager.
    */
   protected EntityTypeManagerInterface $entityTypeManager;
+
+  /**
+   * The stream wrapper manager.
+   */
+  protected StreamWrapperManagerInterface $streamWrapperManager;
+
+  /**
+   * The config factory.
+   */
+  protected ConfigFactoryInterface $configFactory;
+
+  /**
+   * The logger.
+   */
+  protected LoggerInterface $logger;
+
+  /**
+   * The S3fs service.
+   */
+  protected S3fsServiceInterface $s3fsService;
 
   /**
    * Per-request S3 directory listings, keyed by S3 prefix.
@@ -49,8 +75,18 @@ class MediaAlbumAvFileInspector {
   /**
    * Constructs the file inspector.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager) {
+  public function __construct(
+    EntityTypeManagerInterface $entity_type_manager,
+    StreamWrapperManagerInterface $stream_wrapper_manager,
+    ConfigFactoryInterface $config_factory,
+    LoggerChannelFactoryInterface $logger_factory,
+    S3fsServiceInterface $s3fs_service,
+  ) {
     $this->entityTypeManager = $entity_type_manager;
+    $this->streamWrapperManager = $stream_wrapper_manager;
+    $this->configFactory = $config_factory;
+    $this->logger = $logger_factory->get('media_album_av');
+    $this->s3fsService = $s3fs_service;
   }
 
   /**
@@ -87,6 +123,7 @@ class MediaAlbumAvFileInspector {
 
     $storage = $this->entityTypeManager->getStorage('file');
     foreach ($media->get($source_field) as $item) {
+      /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
       $fid = $item->target_id;
       $file = $item->entity;
       if (!$file && $fid) {
@@ -146,7 +183,7 @@ class MediaAlbumAvFileInspector {
    */
   public function isS3Uri(string $uri): bool {
     try {
-      $wrapper = \Drupal::service('stream_wrapper_manager')->getViaUri($uri);
+      $wrapper = $this->streamWrapperManager->getViaUri($uri);
     }
     catch (\Throwable $e) {
       return FALSE;
@@ -160,7 +197,7 @@ class MediaAlbumAvFileInspector {
   public function getS3Key(string $uri): ?string {
     $scheme = StreamWrapperManager::getScheme($uri);
     $target = ltrim((string) StreamWrapperManager::getTarget($uri), '/');
-    $config = \Drupal::config('s3fs.settings');
+    $config = $this->configFactory->get('s3fs.settings');
 
     if ($scheme === 'public') {
       $target = trim((string) $config->get('public_folder'), '/') . '/' . $target;
@@ -200,12 +237,12 @@ class MediaAlbumAvFileInspector {
     }
 
     $dir = dirname($key);
-    $prefix = ($dir === '.' || $dir === '') ? '' : $dir . '/';
+    $prefix = ($dir === '.' || $dir === '/') ? '' : $dir . '/';
 
     if (!array_key_exists($prefix, $this->s3Listings)) {
       try {
         $client = $this->getS3Client();
-        $bucket = \Drupal::config('s3fs.settings')->get('bucket');
+        $bucket = $this->configFactory->get('s3fs.settings')->get('bucket');
         $objects = [];
         $token = NULL;
         do {
@@ -229,7 +266,7 @@ class MediaAlbumAvFileInspector {
         // Bucket unreachable: mark unavailable and fall back to the stream
         // wrapper so the report still renders.
         $this->s3Unavailable = TRUE;
-        \Drupal::logger('media_album_av')->warning('S3 listing failed for @prefix: @message', [
+        $this->logger->warning('S3 listing failed for @prefix: @message', [
           '@prefix' => $prefix,
           '@message' => $e->getMessage(),
         ]);
@@ -249,10 +286,10 @@ class MediaAlbumAvFileInspector {
    * @return \Aws\S3\S3Client
    *   The S3 client.
    */
-  protected function getS3Client() {
+  protected function getS3Client(): \Aws\S3\S3Client {
     if ($this->s3Client === NULL) {
-      $config = \Drupal::config('s3fs.settings');
-      $this->s3Client = \Drupal::service('s3fs')->getAmazonS3Client([
+      $config = $this->configFactory->get('s3fs.settings');
+      $this->s3Client = $this->s3fsService->getAmazonS3Client([
         'bucket' => $config->get('bucket'),
         'region' => $config->get('region'),
         'hostname' => $config->get('hostname'),

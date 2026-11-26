@@ -2,25 +2,25 @@
 
 namespace Drupal\media_album_av\Controller;
 
-use Drupal\Core\File\FileSystemInterface;
 use Drupal\image\Controller\ImageStyleDownloadController;
-use Drupal\image\ImageStyleInterface;
+use Drupal\media_album_av\Service\SecureTokenService;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
+ * Controller for secure album image style downloads.
  *
+ * This controller extends ImageStyleDownloadController but uses a simpler
+ * constructor to avoid issues with s3fs route subscriber during container build.
+ * Dependencies are retrieved via \Drupal::service() for compatibility.
  */
 class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
 
-  use \Drupal\media_album_av\HmacValidatorTrait;
-
   /**
-   *
+   * {@inheritdoc}
    */
-  public function deliver(Request $request, $scheme, ImageStyleInterface $image_style, string $required_derivative_scheme,) {
-    // Construire l'URI du dérivé via l'API Drupal : buildUri() prend la source
-    // et retourne l'URI de la vignette (ex: private://styles/medium/private/...).
+  public function deliver(Request $request, $scheme, \Drupal\image\ImageStyleInterface $image_style, string $required_derivative_scheme): Response {
+    // Build the derivative URI via Drupal API.
     $source_uri = $scheme . '://' . $request->query->get('file');
     $n_id = $request->query->get('n_id');
     $m_id = $request->query->get('m_id');
@@ -32,16 +32,19 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
 
     $derivative_uri = $image_style->buildUri($source_uri);
 
-    $node = $this->entityTypeManager()
+    $node = \Drupal::entityTypeManager()
       ->getStorage('node')
       ->load((int) $n_id);
-    // Verifie si l'utilisateur a le droit de voir le node (et donc les images de l'album)
+
+    // Verify user has access to view the node.
     if ($node && $node->access('view')) {
-      if ($scheme === 'private' && $this->validateHmac($request)) {
+      /** @var \Drupal\media_album_av\Service\SecureTokenService $secure_token_service */
+      $secure_token_service = \Drupal::service('media_album_av.secure_token');
+      if ($scheme === 'private' && $secure_token_service->validateToken($request, \Drupal::currentUser())) {
         $file_system = \Drupal::service('file_system');
         $realpath = $file_system->realpath($derivative_uri);
 
-        // Si la vignette n'existe pas encore, tenter de la générer avant fallback.
+        // If derivative doesn't exist yet, attempt to generate it.
         if (!$realpath || !file_exists($realpath)) {
           try {
             $source_realpath = $file_system->realpath($source_uri);
@@ -49,7 +52,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
               $directory = $file_system->dirname($derivative_uri);
               $file_system->prepareDirectory(
                 $directory,
-                FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS
+                \Drupal\Core\File\FileSystemInterface::CREATE_DIRECTORY | \Drupal\Core\File\FileSystemInterface::MODIFY_PERMISSIONS
               );
               $image_style->createDerivative($source_uri, $derivative_uri);
               $realpath = $file_system->realpath($derivative_uri);
@@ -64,17 +67,19 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
         }
 
         if ($realpath && file_exists($realpath)) {
+          /** @var \Drupal\Core\File\FileMimeTypeGuesser $mime_guesser */
+          $mime_guesser = \Drupal::service('file.mime_type.guesser');
           $headers = [
-            'Content-Type' => \Drupal::service('file.mime_type.guesser')->guessMimeType($derivative_uri),
+            'Content-Type' => $mime_guesser->guessMimeType($derivative_uri),
             'Cache-Control' => 'private, no-cache, must-revalidate',
           ];
 
-          return new BinaryFileResponse($realpath, 200, $headers, TRUE);
+          return new \Symfony\Component\HttpFoundation\BinaryFileResponse($realpath, 200, $headers, TRUE);
         }
       }
     }
 
-    // Fallback au parent si le HMAC est absent ou invalide.
+    // Fallback to parent if HMAC is missing or invalid.
     return parent::deliver($request, $scheme, $image_style, $required_derivative_scheme);
   }
 

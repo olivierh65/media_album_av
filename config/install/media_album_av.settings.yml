@@ -21,6 +21,7 @@ prefered_media_directory: media_album_av_folders
 storage_field: field_media_album_av_storage
 thumbnail_storage_field: field_mav_thumbnail_storage
 grouping_config_field: field_media_album_av_grouping
+prefered_thumbnail_storage: local
 export_retention_hours: 24
 category_fields:
   media_album_av_photo:

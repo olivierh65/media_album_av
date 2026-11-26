@@ -3,20 +3,23 @@
 namespace Drupal\media_album_av\Controller;
 
 use Drupal\system\FileDownloadController;
+use Drupal\media_album_av\Service\SecureTokenService;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
+ * Controller for secure album file downloads.
  *
+ * This controller extends FileDownloadController but uses a simpler
+ * constructor to avoid issues with s3fs route subscriber during container build.
+ * Dependencies are retrieved via \Drupal::service() for compatibility.
  */
 class AlbumFileDownloadController extends FileDownloadController {
 
-  use \Drupal\media_album_av\HmacValidatorTrait;
-
   /**
-   * {@inheritdoc}
+   * Downloads a private file with HMAC validation.
    */
-  public function download(Request $request, $scheme = 'private') {
+  public function download(Request $request, $scheme = 'private'): Response {
     $target = $request->query->get('file');
     $uri = $scheme . '://' . $target;
 
@@ -28,73 +31,31 @@ class AlbumFileDownloadController extends FileDownloadController {
       return parent::download($request, $scheme);
     }
 
-    $node = $this->entityTypeManager()
+    $node = \Drupal::entityTypeManager()
       ->getStorage('node')
       ->load((int) $n_id);
-    // Verifie si l'utilisateur a le droit de voir le node (et donc les images de l'album)
+
+    // Verify user has access to view the node (and thus album images).
     if ($node && $node->access('view')) {
-      if ($scheme === 'private' && $this->validateHmac($request)) {
+      /** @var \Drupal\media_album_av\Service\SecureTokenService $secure_token_service */
+      $secure_token_service = \Drupal::service('media_album_av.secure_token');
+      if ($scheme === 'private' && $secure_token_service->validateToken($request, \Drupal::currentUser())) {
         $file_system = \Drupal::service('file_system');
         $realpath = $file_system->realpath($uri);
 
-        // On vérifie l'existence physique et la référence à l'album.
-        if ($realpath && file_exists($realpath) /* && $this->fileIsReferencedByAlbum($uri) */) {
-
+        // Verify physical existence.
+        if ($realpath && file_exists($realpath)) {
           $headers = [
-            // 'Content-Type' => \Drupal::service('file.mime_type.guesser')->guessMimeType($uri),
             'Cache-Control' => 'private, no-cache, must-revalidate',
           ];
 
-          // BinaryFileResponse gère très bien le streaming et les gros fichiers.
-          return new BinaryFileResponse($uri, 200, $headers, TRUE);
+          return new \Symfony\Component\HttpFoundation\BinaryFileResponse($uri, 200, $headers, TRUE);
         }
       }
     }
 
-    // Fallback : On laisse le Core gérer (et donc les hooks s'appliquer)
+    // Fallback: Let core handle it (hooks will apply).
     return parent::download($request, $scheme);
-
-  }
-
-  /**
-   * Reconstruit l'URI private:// depuis la requête.
-   */
-  protected function buildUri(Request $request, string $scheme): string {
-    $target = $request->query->get('file');
-    // FileDownloadController reconstruit l'URI ainsi :
-    return $scheme . '://' . $target;
-  }
-
-  /**
-   * Vérifie que l'URI est référencée par au moins un node media_album_av.
-   */
-  protected function fileIsReferencedByAlbum(string $uri): bool {
-    $entity_type_manager = \Drupal::entityTypeManager();
-
-    $files = $entity_type_manager->getStorage('file')
-      ->loadByProperties(['uri' => $uri]);
-    if (empty($files)) {
-      return FALSE;
-    }
-    $file = reset($files);
-
-    $media_storage = $entity_type_manager->getStorage('media');
-    foreach (['field_media_image', 'field_media_video_file'] as $field) {
-      $medias = $media_storage->loadByProperties([$field => $file->id()]);
-      foreach ($medias as $media) {
-        $count = $entity_type_manager->getStorage('node')
-          ->getQuery()
-          ->accessCheck(FALSE)
-          ->condition('type', 'media_album_av')
-          ->condition('field_media_album_items', $media->id())
-          ->count()
-          ->execute();
-        if ($count > 0) {
-          return TRUE;
-        }
-      }
-    }
-    return FALSE;
   }
 
 }

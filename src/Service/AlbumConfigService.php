@@ -14,7 +14,7 @@ class AlbumConfigService {
    *
    * @var \Drupal\Core\Config\ConfigFactoryInterface
    */
-  protected $configFactory;
+  protected ConfigFactoryInterface $configFactory;
 
   /**
    * Constructs an AlbumConfigService object.
@@ -32,7 +32,7 @@ class AlbumConfigService {
    * @return string
    *   The content type ID (defaults to 'media_album_av').
    */
-  public function getAlbumContentType() {
+  public function getAlbumContentType(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('album_content_type') ?? 'media_album_av';
   }
@@ -43,7 +43,7 @@ class AlbumConfigService {
    * @return string|null
    *   The vocabulary ID or NULL if not configured.
    */
-  public function getEventVocabulary() {
+  public function getEventVocabulary(): ?string {
     $config = $this->configFactory->get('media_album_av.settings');
     $vocab = $config->get('event_vocabulary');
     return !empty($vocab) ? $vocab : NULL;
@@ -55,7 +55,7 @@ class AlbumConfigService {
    * @return string|null
    *   The vocabulary ID or NULL if not configured.
    */
-  public function getPreferredMediaDirectoryVocabulary() {
+  public function getPreferredMediaDirectoryVocabulary(): ?string {
     $config = $this->configFactory->get('media_album_av.settings');
     $vocab = $config->get('prefered_media_directory');
     return !empty($vocab) ? $vocab : NULL;
@@ -67,7 +67,7 @@ class AlbumConfigService {
    * @return string
    *   The field name (defaults to 'field_media_album_av_date').
    */
-  public function getDateField() {
+  public function getDateField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('date_field') ?? 'field_media_album_av_date';
   }
@@ -78,7 +78,7 @@ class AlbumConfigService {
    * @return string
    *   The field name (defaults to 'field_media_album_av_event').
    */
-  public function getEventField() {
+  public function getEventField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('event_field') ?? 'field_media_album_av_event';
   }
@@ -89,15 +89,18 @@ class AlbumConfigService {
    * @return string
    *   The field name (defaults to 'field_media_album_av_description').
    */
-  public function getCaptionField() {
+  public function getCaptionField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('caption_field') ?? 'field_media_album_av_description';
   }
 
   /**
+   * Get the directory field name.
    *
+   * @return string
+   *   The field name (defaults to 'field_media_album_av_directory').
    */
-  public function getDirectoryField() {
+  public function getDirectoryField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('prefered_media_directory_field') ?? 'field_media_album_av_directory';
   }
@@ -108,7 +111,7 @@ class AlbumConfigService {
    * @return string
    *   The field name (defaults to 'field_media_album_av_storage').
    */
-  public function getStorageField() {
+  public function getStorageField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('storage_field') ?? 'field_media_album_av_storage';
   }
@@ -119,7 +122,7 @@ class AlbumConfigService {
    * @return string
    * The field name (defaults to 'field_mav_thumbnail_storage').
    */
-  public function getThumbnailStorageField() {
+  public function getThumbnailStorageField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('thumbnail_storage_field') ?? 'field_mav_thumbnail_storage';
   }
@@ -132,7 +135,7 @@ class AlbumConfigService {
    * @return string
    *   One of 'public', 'private' or 'albumav'.
    */
-  public function getPreferredStorageLocation() {
+  public function getPreferredStorageLocation(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     $scheme = $config->get('prefered_storage_location');
     return in_array($scheme, ['public', 'private', 'albumav'], TRUE) ? $scheme : 'private';
@@ -144,9 +147,9 @@ class AlbumConfigService {
    * @return string
    *   Either 'local' or 's3'.
    */
-  public function getPreferredThumbnailStorage() {
-    $config = $this->configFactory->get('media_album_s3.settings');
-    $mode = $config->get('thumbnail_storage');
+  public function getPreferredThumbnailStorage(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $mode = $config->get('prefered_thumbnail_storage');
     return in_array($mode, ['local', 's3'], TRUE) ? $mode : 'local';
   }
 

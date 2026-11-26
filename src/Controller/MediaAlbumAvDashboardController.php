@@ -137,7 +137,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'category' => $category,
         'created' => $album->getCreatedTime(),
         'url' => $album->toUrl('canonical', ['absolute' => TRUE])->toString(),
-        'edit_url' => Url::fromRoute('view.media_album_av_editor.page_1', ['nid' => $nid], ['absolute' => TRUE])->toString(),
+        'edit_url' => Url::fromRoute('view.media_album_av_editor.media_album_av_editor', ['nid' => $nid], ['absolute' => TRUE])->toString(),
         'view_url' => $event_term ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString() : '',
       ];
     }
@@ -204,7 +204,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'icon' => 'eye',
       ],
       'editor' => [
-        'route' => 'view.media_album_av_editor.page_1',
+        'route' => 'view.media_album_av_editor.media_album_av_editor',
         'title' => $this->t('Gérer les albums'),
         'description' => $this->t('Manage albums with the light-table editor (drag & drop, bulk actions).'),
         'icon' => 'table',

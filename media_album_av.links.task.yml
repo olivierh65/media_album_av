@@ -49,7 +49,7 @@ media_album_av.gallery:
   weight: 1
 
 media_album_av.editor:
-  route_name: view.media_album_av_editor.page_1
+  route_name: view.media_album_av_editor.media_album_av_editor
   title: 'Gérer les albums'
   base_route: media_album_av.dashboard
   weight: 2

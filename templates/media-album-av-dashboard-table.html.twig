@@ -14,6 +14,7 @@
  *   - url: Canonical URL
  *   - edit_url: Light-table editor URL
  *   - view_url: Fancybox frontend URL
+ *   - delete_url: Delete album form URL
  *   - edit_text: Translated text for edit action
  *   - view_text: Translated text for view action
  */
@@ -49,6 +50,12 @@
               <a href="{{ album.view_url }}" class="action-btn action-btn--view" title="{{ 'Voir (Frontend)'|t }}">
                 <span class="action-icon" data-icon="eye"></span>
                 <span class="action-text">{{ 'Voir'|t }}</span>
+              </a>
+            {% endif %}
+            {% if album.delete_url %}
+              <a href="{{ album.delete_url }}" class="action-btn action-btn--delete" title="{{ 'Supprimer l\'album'|t }}">
+                <span class="action-icon" data-icon="trash"></span>
+                <span class="action-text">{{ 'Supprimer'|t }}</span>
               </a>
             {% endif %}
           </div>

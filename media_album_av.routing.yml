@@ -112,3 +112,17 @@ media_album_av.export_import_progress:
     _title: 'Import progress'
   requirements:
     _permission: 'media_album_av.export_import'
+
+media_album_av.delete_album:
+  path: '/admin/content/media-album-av/delete/{node}'
+  defaults:
+    _form: '\Drupal\media_album_av\Form\DeleteAlbumForm'
+    _title: 'Delete Media Album'
+  requirements:
+    _permission: 'media_album_av.delete_album'
+    node: '\d+'
+  options:
+    _node_operation_route: true
+    parameters:
+      node:
+        type: entity:node

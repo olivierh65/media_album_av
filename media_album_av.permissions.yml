@@ -22,3 +22,8 @@ media_album_av.export_import:
   title: 'Export / Import Media Album AV'
   description: 'Export or import album packages'
   restrict access: true
+
+media_album_av.delete_album:
+  title: 'Delete Media Album'
+  description: 'Delete Media Album nodes with options to remove associated media and files'
+  restrict access: true

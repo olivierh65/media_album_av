@@ -9,6 +9,7 @@ dependencies:
     - field.field.media.media_album_av_photo.field_media_album_av_event
     - field.field.media.media_album_av_photo.field_media_album_av_event_group
     - field.field.media.media_album_av_photo.field_media_album_av_photo
+    - field.field.media.media_album_av_photo.field_media_album_av_in_gallery
     - field.field.media.media_album_av_photo.field_media_album_av_title
     - image.style.thumbnail
     - media.type.media_album_av_photo
@@ -105,6 +106,13 @@ content:
   status:
     type: boolean_checkbox
     weight: 9
+    region: content
+    settings:
+      display_label: true
+    third_party_settings: {  }
+  field_media_album_av_in_gallery:
+    type: boolean_checkbox
+    weight: 10
     region: content
     settings:
       display_label: true

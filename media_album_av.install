@@ -108,8 +108,7 @@ function media_album_av_update_10302(): string {
 /**
  * Add custom entity browser configuration with AlbumDirectoryBrowser widget.
  */
-function media_album_av_update_10303(): string {
-  $config = \Drupal::configFactory()->getEditable('entity_browser.browser.media_directories_modal');
+function media_album_av_update_10303(): string {  $config = \Drupal::configFactory()->getEditable('entity_browser.browser.media_directories_modal');
   $data = $config->get();
 
   // Update widget to use our custom AlbumDirectoryBrowser.
@@ -129,4 +128,98 @@ function media_album_av_update_10303(): string {
   $config->setData($data)->save();
 
   return t('Updated entity browser media_directories_modal to use AlbumDirectoryBrowser widget.');
+}
+
+/**
+ * Set the "show in gallery" flag to TRUE on all existing album media.
+ *
+ * New media get the flag default (TRUE) automatically, but media created
+ * before the field existed have an empty value. This update marks them all
+ * as visible so existing galleries keep showing every media.
+ *
+ * Direct DB write is used on purpose: a full entity save() would trigger
+ * EXIF/derivative processing and can fail on missing source files.
+ */
+function media_album_av_update_10304(): string {
+  $field_name = 'field_media_album_av_in_gallery';
+  $bundles = ['media_album_av_photo', 'media_album_av_video'];
+
+  // Bail out gracefully if the field storage does not exist yet
+  // (e.g. optional config not imported).
+  if (!FieldStorageConfig::loadByName('media', $field_name)) {
+    return t('Skipped: field storage @field does not exist.', ['@field' => $field_name]);
+  }
+
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $data_table = 'media__' . $field_name;
+  $revision_table = 'media_revision__' . $field_name;
+  if (!$schema->tableExists($data_table)) {
+    return t('Skipped: table @table does not exist.', ['@table' => $data_table]);
+  }
+
+  $updated = 0;
+  foreach ($bundles as $bundle) {
+    if (!FieldConfig::loadByName('media', $bundle, $field_name)) {
+      continue;
+    }
+
+    $mids = \Drupal::entityQuery('media')
+      ->condition('bundle', $bundle)
+      ->accessCheck(FALSE)
+      ->execute();
+    if (!$mids) {
+      continue;
+    }
+
+    // Media that already have a row for this field.
+    $existing = $database->select($data_table, 'f')
+      ->fields('f', ['entity_id'])
+      ->condition('entity_id', $mids, 'IN')
+      ->execute()
+      ->fetchCol();
+    $missing = array_diff($mids, $existing);
+    if (!$missing) {
+      continue;
+    }
+
+    $media_storage = \Drupal::entityTypeManager()->getStorage('media');
+    foreach (array_chunk($missing, 100) as $chunk) {
+      $insert = $database->insert($data_table)
+        ->fields(['bundle', 'deleted', 'entity_id', 'revision_id', 'langcode', 'delta', $field_name . '_value']);
+      $revision_insert = NULL;
+      if ($schema->tableExists($revision_table)) {
+        $revision_insert = $database->insert($revision_table)
+          ->fields(['bundle', 'deleted', 'entity_id', 'revision_id', 'langcode', 'delta', $field_name . '_value']);
+      }
+      /** @var \Drupal\media\MediaInterface[] $entities */
+      $entities = $media_storage->loadMultiple($chunk);
+      foreach ($entities as $media) {
+        $row = [
+          'bundle' => $media->bundle(),
+          'deleted' => 0,
+          'entity_id' => (int) $media->id(),
+          'revision_id' => (int) $media->getRevisionId(),
+          'langcode' => $media->language()->getId(),
+          'delta' => 0,
+          $field_name . '_value' => 1,
+        ];
+        $insert->values($row);
+        if ($revision_insert) {
+          $revision_insert->values($row);
+        }
+        $updated++;
+      }
+      $insert->execute();
+      if ($revision_insert) {
+        $revision_insert->execute();
+      }
+      $media_storage->resetCache($chunk);
+    }
+  }
+
+  return t('Set @field to TRUE on @count existing media.', [
+    '@field' => $field_name,
+    '@count' => $updated,
+  ]);
 }

@@ -1,0 +1,25 @@
+uuid: 9a4f3c2b-6d8e-4f0a-9b3c-2d4e5f6a7b8c
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.media.field_media_album_av_in_gallery
+    - media.type.media_album_av_video
+  module:
+    - media
+id: media.media_album_av_video.field_media_album_av_in_gallery
+field_name: field_media_album_av_in_gallery
+entity_type: media
+bundle: media_album_av_video
+label: 'Afficher dans la galerie'
+description: "Cochez pour afficher ce média dans la galerie publique et l'éditeur light table."
+required: false
+translatable: false
+default_value:
+  -
+    value: 1
+default_value_callback: ''
+settings:
+  on_label: 'Oui'
+  off_label: 'Non'
+field_type: boolean

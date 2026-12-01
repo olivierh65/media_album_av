@@ -8,6 +8,7 @@ dependencies:
     - field.field.media.media_album_av_video.field_media_album_av_description
     - field.field.media.media_album_av_video.field_media_album_av_event
     - field.field.media.media_album_av_video.field_media_album_av_event_group
+    - field.field.media.media_album_av_video.field_media_album_av_in_gallery
     - field.field.media.media_album_av_video.field_media_album_av_title
     - field.field.media.media_album_av_video.field_media_album_av_video
     - media.type.media_album_av_video
@@ -76,6 +77,13 @@ content:
   status:
     type: boolean_checkbox
     weight: 100
+    region: content
+    settings:
+      display_label: true
+    third_party_settings: {  }
+  field_media_album_av_in_gallery:
+    type: boolean_checkbox
+    weight: 101
     region: content
     settings:
       display_label: true

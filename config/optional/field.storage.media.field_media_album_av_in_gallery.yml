@@ -1,0 +1,18 @@
+uuid: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+langcode: fr
+status: true
+dependencies:
+  module:
+    - media
+id: field.storage.media.field_media_album_av_in_gallery
+field_name: field_media_album_av_in_gallery
+entity_type: media
+type: boolean
+settings: {  }
+module: boolean
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

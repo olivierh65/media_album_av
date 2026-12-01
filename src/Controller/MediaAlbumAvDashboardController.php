@@ -3,10 +3,7 @@
 namespace Drupal\media_album_av\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
-use Drupal\Core\Link;
 use Drupal\Core\Url;
-use Drupal\node\Entity\Node;
-use Drupal\media\Entity\Media;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -66,13 +63,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     $build['#attached']['library'][] = 'media_album_av/dashboard';
 
     return $build;
-  }
-
-  /**
-   * Get album statistics.
-
-    return $build;
-  }
+}
 
   /**
    * Get album statistics.
@@ -98,7 +89,6 @@ class MediaAlbumAvDashboardController extends ControllerBase {
       ->accessCheck(FALSE)
       ->execute();
 
-    $media_storage = $this->entityTypeManager->getStorage('media');
     $total_media = 0;
     $album_details = [];
 

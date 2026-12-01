@@ -18,6 +18,3 @@ dependencies:
   - drupal:text
   - filefield_paths
   - media_album_av_common
-
-libraries:
-  - media_album_av/album_check

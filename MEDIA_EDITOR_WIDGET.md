@@ -1,266 +1,57 @@
-# Media Album Editor Widget
+# Media Album Editor Widget (Removed)
 
-## Overview
+> **Note:** The `MediaAlbumEditorWidget` (plugin ID `media_album_av_media_editor`) has been removed as of the cleanup for production. It was an experimental inline editor that duplicated functionality already provided by Drupal core's Entity Browser and Media Library.
 
-The **Media Album Editor Widget** (`media_album_av_media_editor`) provides an inline editing interface for media items within album nodes. It allows users to:
+## Current Media Editing Approach
 
-- ✅ View and manage media in an album
-- ✅ Edit media attributes (title, description, tags, categories)
-- ✅ Reorder media via drag & drop
-- ✅ Remove media from albums
-- ✅ View media metadata
-- ✅ Quick link to full media edit forms
+Media items within albums are now managed through:
 
-## Features
+1. **Entity Browser** (`media_directories_modal`) – configured in the album form display for the field `field_media_album_av_media`. This provides a modal media browser with directory navigation and upload capabilities.
+2. **Media Library** – standard Drupal media management interface.
+3. **Album Directory Browser Widget** (`AlbumDirectoryBrowser`) – a custom Entity Browser widget that opens the media browser on the album's directory and passes the album context for automatic file placement and field pre-filling.
 
-### 1. Media List View
+## Configuration
 
-Displays all media referenced in the field with:
-- Media thumbnail/icon
-- Media type badge (Photo, Video, Audio)
-- Quick access actions
-
-### 2. Inline Editing
-
-For each media item:
-- Expandable details panel with all editable fields
-- Field widgets built using centralized `FieldWidgetBuilderTrait`
-- Automatic field type detection
-- Support for all media field types (string, text, entity_reference, etc.)
-
-### 3. Metadata Display
-
-Shows read-only information:
-- Media type
-- Created date
-- Modified date
-- Other relevant metadata
-
-### 4. Drag & Drop Reordering
-
-- Click and drag media items to reorder them
-- Visual feedback during dragging
-- Preserved order saved with form
-
-### 5. Quick Actions
-
-For each media:
-- **Remove** - Remove from album with confirmation
-- **Full Edit** - Open media entity in new tab for complete editing
-
-## Usage
-
-### 1. Configure a Media Reference Field
-
-Add an entity reference field to your album node type:
-
-```php
-// In your module's .install or config:
-$field_storage = FieldStorageConfig::create([
-  'field_name' => 'field_media_items',
-  'entity_type' => 'node',
-  'type' => 'entity_reference',
-  'settings' => [
-    'target_type' => 'media',
-  ],
-]);
-
-$field = FieldConfig::create([
-  'field_storage' => $field_storage,
-  'bundle' => 'media_album_av',
-  'label' => 'Media Items',
-  'settings' => [
-    'handler' => 'default:media',
-    'handler_settings' => [
-      'target_bundles' => [
-        'media_album_av_photo' => 'media_album_av_photo',
-        'media_album_av_video' => 'media_album_av_video',
-      ],
-    ],
-  ],
-]);
-```
-
-### 2. Assign the Widget to the Field
-
-In your field display settings, select:
-- **Widget**: "Media Editor (Album)"
-- **Module**: `media_album_av`
-
-### 3. Configure Widget Settings
-
-Available settings:
-- **Allow inline editing** - Enable/disable inline attribute editing
-- **Show metadata** - Display media metadata section
-
-### Example Configuration
+The album node type `media_album_av` uses the following widget for its media reference field:
 
 ```yaml
-# config/install/core.entity_form_display.node.media_album_av.default.yml
-
-content:
-  field_media_items:
-    type: media_album_av_media_editor
-    region: content
-    settings:
-      allow_edit: true
-      show_metadata: true
-      editable_fields: []
-    third_party_settings: {}
+# config/optional/core.entity_form_display.node.media_album_av.default.yml
+field_media_album_av_media:
+  type: entity_browser_entity_reference
+  weight: 8
+  region: content
+  settings:
+    entity_browser: media_directories_modal
+    field_widget_display: rendered_entity
+    field_widget_edit: true
+    field_widget_remove: true
+    field_widget_replace: false
+    open: false
 ```
 
-## Supported Field Types
+## Adding Media to an Album
 
-The widget automatically handles all media field types:
+1. Edit the album node.
+2. Click **"Add media"** in the `field_media_album_av_media` field.
+3. The Entity Browser modal opens, pre-filtered to the album's directory (if configured).
+4. Upload or select media. The album context (`album_id`) is passed via AJAX so that:
+   - Files are stored on the album's storage scheme and directory.
+   - The media's `directory` and `field_media_album_av_event` fields are pre-filled from the album.
 
-- `string`, `string_long` → textfield
-- `text`, `text_long`, `text_with_summary` → textarea
-- `integer`, `decimal`, `float` → textfield
-- `boolean` → checkbox
-- `list_string`, `list_integer` → select
-- `entity_reference` → entity autocomplete
-- `image`, `file` → Excluded (media file fields)
-- `video_file`, `audio_file` → Excluded
+## Reordering Media
 
-## Architecture
+The order of media in an album is determined by the **delta** of the entity reference field. You can reorder by dragging the rows in the field widget (provided by `entity_browser_entity_reference`).
 
-### Dependencies
+## Inline Editing of Media Fields
 
-```
-media_album_av (album management)
-    ↓ depends on
-media_field_representations (shared field utilities)
-    ↓ provides
-FieldWidgetBuilderTrait
-```
-
-### Widget Class Hierarchy
-
-```
-WidgetBase
-    ↓
-MediaAlbumEditorWidget
-    ├─ uses FieldWidgetBuilderTrait
-    ├─ implements ContainerFactoryPluginInterface
-    └─ injected: EntityTypeManagerInterface
-```
-
-### Methods
-
-**Public Methods:**
-- `formElement()` - Build the main widget form
-- `settingsForm()` - Widget settings configuration
-- `massageFormValues()` - Process submitted values
-
-**Protected Methods:**
-- `getMediaItems()` - Get all referenced media
-- `buildMediaEditorForm()` - Build editor for single media
-- `buildMediaTitle()` - Create media title with badge
-- `buildMediaMetadata()` - Display metadata section
-- `buildEditableFields()` - Generate field editing forms
-- `buildMediaActions()` - Create action buttons
-
-**AJAX Callbacks:**
-- `submitAddMedia()` - Handle "Add media" button
-- `submitRemoveMedia()` - Handle "Remove" button
-- `ajaxRefreshMediaList()` - Refresh widget via AJAX
-
-## JavaScript Behavior
-
-### `mediaAlbumEditor` Behavior
-
-Located in: `js/media-editor.js`
-
-Provides:
-- **Drag & Drop**: Reorder media items
-- **Field Watchers**: Detect changes to mark form as modified
-- **Quick Actions**: Confirmation dialogs for destructive actions
-
-### Events
-
-- `dragstart` - Media item dragging starts
-- `dragover` - Another item is dragged over
-- `drop` - Media item dropped in new position
-- `change` - Field value modified
-
-## CSS Classes
-
-Main containers:
-- `.media-album-editor-widget` - Main widget container
-- `.media-list-container` - Media items list
-- `.media-editor-item` - Individual media item (details element)
-- `.media-type-badge` - Media type indicator
-- `.media-metadata` - Metadata section
-- `.media-edit-fields` - Editable fields container
-- `.media-actions` - Action buttons container
-
-Button classes:
-- `.button-add-media` - Add media button
-- `.button-danger` - Destructive actions (red)
-- `.button-edit` - Edit link (blue)
-
-## Future Enhancements
-
-Potential additions:
-- [ ] Media browser integration for adding media
-- [ ] Bulk edit mode
-- [ ] Media sorting/ordering persistence
-- [ ] Field customization per media type
-- [ ] Media preview/thumbnail display
-- [ ] Nested details for media relationships
-- [ ] Export/Import media lists
-- [ ] Media versioning history
-
-## Example: Custom Media Album Form
-
-```php
-// In your custom form controller:
-
-public function buildForm(array $form, FormStateInterface $form_state, NodeInterface $node = NULL) {
-  $form['#tree'] = TRUE;
-  
-  // Get the media field.
-  $media_field = $node->get('field_media_items');
-  
-  // Build the widget form.
-  $form['media'] = [
-    '#type' => 'fieldset',
-    '#title' => $this->t('Album Media'),
-  ];
-  
-  $form['media']['items'] = [
-    '#type' => 'entity_reference',
-    '#target_type' => 'media',
-    '#widget_id' => 'media_album_av_media_editor',
-    '#default_value' => $media_field->getValue(),
-  ];
-  
-  return $form;
-}
-```
-
-## Troubleshooting
-
-### Widget Not Appearing
-
-1. Ensure `media_album_av` module is enabled
-2. Check field type is `entity_reference` with `media` target
-3. Verify widget selection in field display settings
-
-### Editing Not Working
-
-1. Check media entity permissions
-2. Ensure media has editable custom fields
-3. Verify field types are supported (not image/file)
-
-### Drag & Drop Not Working
-
-1. Check browser console for JS errors
-2. Ensure CSS is loaded: `css/media-editor.css`
-3. Verify JS is loaded: `js/media-editor.js`
+To edit media attributes (title, description, tags, categories), use the **"Full Edit"** link in the Entity Browser or navigate to the media entity's own edit form. There is no inline editor within the album form.
 
 ## Related Documentation
 
-- [Media Album AV](../README.md)
-- [Media Field Representations](../../media_field_representations/README.md)
-- [Media Attributes Manager](../modules/media_attributes_manager)
+- [Architecture](Architecture.txt) – Data model overview.
+- [Reference API](REFERENCE_API.md) – Complete list of controllers, forms, services, and plugins.
+- [Entity Browser documentation](https://www.drupal.org/docs/8/modules/entity-browser)
+
+## Migration from the Old Widget
+
+If you had custom code referencing the `media_album_av_media_editor` widget, update it to use `entity_browser_entity_reference` with the `media_directories_modal` browser. The widget ID `media_album_av_media_editor` no longer exists.

@@ -1,6 +1,6 @@
 # 📚 Référence complète des fonctions et méthodes - Module media_album_av
 
-**Date**: 9 avril 2026  
+**Date**: 30 novembre 2026  
 **Module**: media_album_av  
 **Lieu**: `/web/modules/custom/media_album_av`  
 
@@ -193,16 +193,6 @@
 
 ## Plugins Field & Views
 
-### MediaAlbumEditorWidget (Field Widget)
-📄 Fichier: `src/Plugin/Field/FieldWidget/MediaAlbumEditorWidget.php`
-
-| # | Méthode | Paramètres | Retour | Description |
-|---|---------|-----------|--------|-------------|
-| 1 | `formElement()` | `$items` (FieldItemListInterface), `$delta` (int), `$element` (array), `&$form` (array), `$form_state` (FormStateInterface) | **array** | Construit widget éditeur pour sélectionner et organiser médias d'album |
-| 2 | `massageFormValues()` | `$values` (array), `$form` (array), `$form_state` (FormStateInterface) | **array** | Traite valeurs formulaire pour sauvegarder base données |
-
----
-
 ### MediaUnifiedField (Views Field)
 📄 Fichier: `src/Plugin/views/field/MediaUnifiedField.php`
 
@@ -226,10 +216,9 @@
 | **Formulaires** | 5 classes × 4-10 méthodes |
 | **Services** | 4 classes × 2-7 méthodes |
 | **Traits** | 1 × 1 méthode |
-| **Plugins Field** | 1 × 2 méthodes |
 | **Plugins Views** | 1 × 7 méthodes |
-| **Total fichiers PHP** | 16 |
-| **Total fonctions/méthodes** | **45+** |
+| **Total fichiers PHP** | 15 |
+| **Total fonctions/méthodes** | **43+** |
 
 ---
 
@@ -242,7 +231,7 @@ Ce module gère la **gestion avancée des albums médias** avec :
 3. **Création d'albums** (CreateAlbumForm) - Multi-étape avec taxonomies et champs
 4. **Vérification d'intégrité** (MediaAlbumAvChecker, MediaAlbumAvIntegrityChecker) - Détection références cassées
 5. **Configuration** (MediaAlbumAvSettingsForm) - Mappages champs, auteurs, groupement
-6. **Édition média intégrée** (MediaAlbumEditorWidget) - Widget pour sélectionner/organiser médias
+6. **Champ Views unifié** (MediaUnifiedField) - Affichage dynamique du média selon son type
 
 ---
 
@@ -253,7 +242,8 @@ Ce module gère la **gestion avancée des albums médias** avec :
 3. **Créer album**: Consultez CreateAlbumForm
 4. **Vérifier intégrité**: Consultez MediaAlbumAvChecker et MediaAlbumAvIntegrityChecker
 5. **Configurer**: Consultez MediaAlbumAvSettingsForm
+6. **Champ Views unifié**: Consultez MediaUnifiedField
 
 ---
 
-**Dernière mise à jour**: 9 avril 2026
+**Dernière mise à jour**: 30 novembre 2026

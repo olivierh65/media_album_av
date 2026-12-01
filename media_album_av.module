@@ -7,10 +7,7 @@
 
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Field\EntityReferenceFieldItemInterface;
 use Drupal\node\NodeInterface;
-use Drupal\views\ViewExecutable;
-use Drupal\views\Plugin\views\query\QueryPluginBase;
 
 /**
  * Implements hook_form_alter().
@@ -574,10 +571,6 @@ function media_album_av_cron(): void {
  */
 function media_album_av_theme(): array {
   return [
-    'media_album_av_gallery' => [
-      'variables' => ['items' => []],
-      'template' => 'media-album-av-gallery',
-    ],
     'taxonomy_manager_modal' => [
       'variables' => [
         'vocabulary_id' => NULL,
@@ -877,37 +870,4 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
       // Stocker dans le champ configuré du nœud
       $entity->set($node_authors_field, $authors_list);
     }
-}
-
-/**
- * Implements hook_views_pre_view().
- *
- * @param array<string, mixed> $args
- *   The view arguments.
- */
-function media_album_av_views_pre_view(ViewExecutable $view, string $display_id, array &$args): void {
-  if ($view->id() !== 'media_library') {
-    return;
-  }
-
-  // Exemple : seulement pour un display précis.
-  if ($display_id !== 'page') {
-    return;
-  }
-
-  // Ici tu peux modifier :
-  // - arguments
-  // - exposed filters
-  // - query conditions
-}
-
-/**
- * Implements hook_views_query_alter().
- */
-function media_album_av_views_query_alter(ViewExecutable $view, QueryPluginBase $query): void {
-  if ($view->id() !== 'media_library') {
-    return;
-  }
-
-  // Exemple : forcer un filtre sur ton vocabulaire.
 }

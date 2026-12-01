@@ -9,24 +9,6 @@ album-forms:
     - core/jquery.ui.dialog
     - media_album_av/taxonomy-manager-modal
 
-media-album-editor-widget:
-  css:
-    theme:
-      css/media-album-editor-widget.css: {}
-  dependencies:
-    - core/drupal
-
-taxonomy-manager:
-  css:
-    theme:
-      css/taxonomy-manager.css: {}
-  js:
-    js/taxonomy-manager.js: {}
-  dependencies:
-    - core/drupal
-    - core/jquery
-    - core/once
-
 taxonomy-manager-modal:
   css:
     theme:
@@ -55,31 +37,7 @@ album_check:
   version: 1.1
   css:
     theme:
-      css/album-check.css: {}
-
-media_editor:
-  version: 1.0
-  css:
-    theme:
-      css/media-editor.css: {}
-  js:
-    js/media-editor.js: {}
-  dependencies:
-    - core/drupal
-    - core/jquery
-    - core/once
-
-media-light-table:
-  version: 1.x
-  js:
-    js/light-table.js: {}
-  css:
-    theme:
-      css/light-table.css: {}
-  dependencies:
-    - core/jquery
-    - core/drupal
-    - core/drupalSettings
+      css/album_check.css: {}
 
 media-browser-album-context:
   version: 1.0
@@ -100,6 +58,7 @@ export-auto-download:
   dependencies:
     - core/drupal
     - core/drupalSettings
+
 export-upload:
   version: 1.2
   js:

@@ -33,14 +33,14 @@
   <tbody>
     {% for album in albums %}
       <tr>
-        <td>
+        <td data-label="{{ 'Album'|t }}">
           <a href="{{ album.url }}">{{ album.title }}</a>
         </td>
-        <td class="text-center">{{ album.media_count }}</td>
-        <td>{{ album.event|default('—') }}</td>
-        <td>{{ album.category|default('—') }}</td>
-        <td class="text-right">{{ album.created|date('d/m/Y H:i') }}</td>
-        <td class="text-center">
+        <td class="text-center" data-label="{{ 'Media'|t }}">{{ album.media_count }}</td>
+        <td data-label="{{ 'Event'|t }}">{{ album.event|default('—') }}</td>
+        <td data-label="{{ 'Category'|t }}">{{ album.category|default('—') }}</td>
+        <td class="text-right" data-label="{{ 'Created'|t }}">{{ album.created|date('d/m/Y H:i') }}</td>
+        <td class="text-center" data-label="{{ 'Actions'|t }}">
           <div class="album-actions">
             <a href="{{ album.edit_url }}" class="action-btn action-btn--edit" title="{{ 'Gestion (Light-table)'|t }}">
               <span class="action-icon" data-icon="table"></span>

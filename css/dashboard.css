@@ -5,9 +5,11 @@
 
 .media-album-av-dashboard {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   padding: 1rem;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 @media (min-width: 900px) {
@@ -70,25 +72,30 @@
 
 /* Dashboard body */
 .dashboard-body {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
+  min-width: 0;
 }
 
 @media (min-width: 900px) {
   .dashboard-body {
-    grid-template-columns: 1fr 280px;
+    grid-template-columns: minmax(0, 1fr) 280px;
   }
 }
 
 .dashboard-main {
+  min-width: 0;
   background: #fff;
   border: 1px solid #e0e0e0;
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .dashboard-sidebar {
+  min-width: 0;
   background: #fafafa;
   border: 1px solid #e0e0e0;
   border-radius: 8px;
@@ -165,6 +172,7 @@
 .action-icon[data-icon="download"]::before { content: "⬇"; }
 .action-icon[data-icon="eye"]::before { content: "👁"; }
 .action-icon[data-icon="table"]::before { content: "📋"; }
+.action-icon[data-icon="trash"]::before { content: "🗑"; }
 
 /* Album actions in table */
 .album-actions {
@@ -324,5 +332,95 @@
   .action-link {
     width: 100%;
     justify-content: center;
+  }
+}
+
+/*
+ * Small screens: turn each table row into a card so that no column
+ * (Category, Created, Actions, …) is clipped or hidden.
+ */
+@media (max-width: 768px) {
+  .media-album-av-dashboard {
+    padding: 0.75rem;
+  }
+
+  .dashboard-main {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  .dashboard-album-table {
+    display: block;
+    width: 100%;
+  }
+
+  /* Keep the header available for assistive technologies only. */
+  .dashboard-album-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .dashboard-album-table tbody {
+    display: block;
+  }
+
+  .dashboard-album-table tbody tr {
+    display: block;
+    margin-bottom: 0.75rem;
+    background: #fff;
+    border: 1px solid #e0e0e0;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    overflow: hidden;
+  }
+
+  .dashboard-album-table tbody tr:hover {
+    background: #fff;
+  }
+
+  .dashboard-album-table td,
+  .dashboard-album-table td.text-center,
+  .dashboard-album-table td.text-right {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid #f0f0f0;
+    text-align: right;
+    word-break: break-word;
+  }
+
+  .dashboard-album-table td:last-child {
+    border-bottom: 0;
+  }
+
+  .dashboard-album-table td::before {
+    content: attr(data-label);
+    flex: 0 0 40%;
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .dashboard-album-table .album-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .dashboard-album-table .action-btn {
+    padding: 0.5rem;
   }
 }

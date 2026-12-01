@@ -131,23 +131,64 @@ function media_album_av_update_10303(): string {  $config = \Drupal::configFacto
 }
 
 /**
- * Set the "show in gallery" flag to TRUE on all existing album media.
+ * Create the "show in gallery" flag and set it to TRUE on existing media.
  *
- * New media get the flag default (TRUE) automatically, but media created
- * before the field existed have an empty value. This update marks them all
- * as visible so existing galleries keep showing every media.
+ * The field is shipped as optional config, which is NOT imported by
+ * update hooks. This update therefore creates the field storage, the field
+ * instances on both album media bundles and their form display components
+ * if missing, then marks all existing media as visible so galleries keep
+ * showing every media.
  *
- * Direct DB write is used on purpose: a full entity save() would trigger
- * EXIF/derivative processing and can fail on missing source files.
+ * Direct DB write is used on purpose for the backfill: a full entity
+ * save() would trigger EXIF/derivative processing and can fail on missing
+ * source files.
  */
 function media_album_av_update_10304(): string {
   $field_name = 'field_media_album_av_in_gallery';
   $bundles = ['media_album_av_photo', 'media_album_av_video'];
+  $created = [];
 
-  // Bail out gracefully if the field storage does not exist yet
-  // (e.g. optional config not imported).
+  // 1. Field storage.
   if (!FieldStorageConfig::loadByName('media', $field_name)) {
-    return t('Skipped: field storage @field does not exist.', ['@field' => $field_name]);
+    FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => 'media',
+      'type' => 'boolean',
+      'cardinality' => 1,
+      'translatable' => FALSE,
+    ])->save();
+    $created[] = 'storage';
+  }
+
+  // 2. Field instances on both bundles.
+  foreach ($bundles as $bundle) {
+    if (!FieldConfig::loadByName('media', $bundle, $field_name)) {
+      FieldConfig::create([
+        'field_name' => $field_name,
+        'entity_type' => 'media',
+        'bundle' => $bundle,
+        'label' => 'Afficher dans la galerie',
+        'description' => "Cochez pour afficher ce média dans la galerie publique et l'éditeur light table.",
+        'required' => FALSE,
+        'translatable' => FALSE,
+        'default_value' => [['value' => 1]],
+        'settings' => ['on_label' => 'Oui', 'off_label' => 'Non'],
+      ])->save();
+      $created[] = "field:$bundle";
+    }
+
+    // 3. Form display component so editors can toggle the flag.
+    $form_display = \Drupal\Core\Entity\Entity\EntityFormDisplay::load("media.$bundle.default");
+    if ($form_display && !$form_display->getComponent($field_name)) {
+      $form_display->setComponent($field_name, [
+        'type' => 'boolean_checkbox',
+        'weight' => $bundle === 'media_album_av_video' ? 101 : 10,
+        'region' => 'content',
+        'settings' => ['display_label' => TRUE],
+        'third_party_settings' => [],
+      ])->save();
+      $created[] = "form_display:$bundle";
+    }
   }
 
   $database = \Drupal::database();
@@ -218,8 +259,12 @@ function media_album_av_update_10304(): string {
     }
   }
 
-  return t('Set @field to TRUE on @count existing media.', [
+  $message = t('Set @field to TRUE on @count existing media.', [
     '@field' => $field_name,
     '@count' => $updated,
   ]);
+  if ($created) {
+    $message .= ' ' . t('Created: @list.', ['@list' => implode(', ', $created)]);
+  }
+  return $message;
 }

@@ -34,4 +34,4 @@ settings:
       direction: ASC
     auto_create: false
     auto_create_bundle: media_album_av_photo
-field_type: entity_reference
+field_type: media_album_media_reference

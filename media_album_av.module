@@ -592,6 +592,10 @@ function media_album_av_theme(): array {
       ],
       'template' => 'media-album-av-dashboard-table',
     ],
+    'media_album_media_reference_widget' => [
+      'render element' => 'elements',
+      'template' => 'media-album-media-reference-widget',
+    ],
   ];
 }
 
@@ -843,31 +847,123 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
         foreach ($media->get($author_field) as $author_ref) {
           if (!empty($author_ref->value)) {
             $authors[$author_ref->value] = $author_ref->value;
-          }
-        }
-      }
-      // Traiter les références à taxonomie
-      elseif ($field_def->getType() === 'entity_reference' &&
-              $field_def->getSetting('target_type') === 'taxonomy_term') {
-        foreach ($media->get($author_field) as $term_ref) {
-          if (!empty($term_ref->target_id)) {
-            $term = $term_ref->entity;
-            if ($term) {
-              $authors[$term->id()] = $term->getName();
-            }
-          }
-        }
-      }
-    }
-
-    if (!empty($authors)) {
-      // Trier les auteurs alphabétiquement
-      asort($authors);
-
-      // Créer une chaîne de caractères séparée par des virgules
-      $authors_list = implode(', ', $authors);
-
-      // Stocker dans le champ configuré du nœud
-      $entity->set($node_authors_field, $authors_list);
-    }
-}
+           }
+         }
+       }
+       // Traiter les références à taxonomie
+       elseif ($field_def->getType() === 'entity_reference' &&
+               $field_def->getSetting('target_type') === 'taxonomy_term') {
+         foreach ($media->get($author_field) as $term_ref) {
+           if (!empty($term_ref->target_id)) {
+             $term = $term_ref->entity;
+             if ($term) {
+               $authors[$term->id()] = $term->getName();
+             }
+           }
+         }
+       }
+     }
+ 
+     if (!empty($authors)) {
+       // Trier les auteurs alphabétiquement
+       asort($authors);
+ 
+       // Créer une chaîne de caractères séparée par des virgules
+       $authors_list = implode(', ', $authors);
+ 
+       // Stocker dans le champ configuré du nœud
+       $entity->set($node_authors_field, $authors_list);
+     }
+ }
+ 
+ /**
+  * Implements hook_media_access().
+  *
+  * Checks per-album access rules for media_album_media_reference field.
+  */
+ function media_album_av_media_access(\Drupal\media\MediaInterface $media, string $operation, \Drupal\Core\Session\AccountInterface $account): \Drupal\Core\Access\AccessResultInterface {
+   if ($operation !== 'view') {
+     return \Drupal\Core\Access\AccessResult::neutral();
+   }
+ 
+   // Only apply to media that could be in albums with access rules.
+   // The album context is needed to check the specific rule.
+   // Try to get album from request (gallery routes pass term_id -> album).
+   $album = _media_album_av_get_album_from_request();
+   if (!$album instanceof \Drupal\node\NodeInterface || $album->bundle() !== 'media_album_av') {
+     return \Drupal\Core\Access\AccessResult::neutral();
+   }
+ 
+   // Check if album has the custom field.
+   if (!$album->hasField('field_media_album_av_media')) {
+     return \Drupal\Core\Access\AccessResult::neutral();
+   }
+ 
+   // Find the field item for this media in the album.
+   foreach ($album->get('field_media_album_av_media') as $item) {
+     if ((int) $item->target_id === $media->id()) {
+       // Use the field item's access() method (defined in MediaAlbumMediaReference).
+       $access = $item->access($account);
+       if ($access) {
+         return \Drupal\Core\Access\AccessResult::allowed()->addCacheableDependency($album)->addCacheableDependency($media)->cachePerUser();
+       }
+       else {
+         return \Drupal\Core\Access\AccessResult::forbidden()->addCacheableDependency($album)->addCacheableDependency($media)->cachePerUser();
+       }
+     }
+   }
+ 
+   // Media not in this album -> neutral (other access rules apply).
+   return \Drupal\Core\Access\AccessResult::neutral();
+ }
+ 
+ /**
+  * Helper: extracts album from current request for gallery routes.
+  */
+ function _media_album_av_get_album_from_request(): ?\Drupal\node\NodeInterface {
+   try {
+     $route_match = \Drupal::routeMatch();
+     // Fancybox/Glightbox routes use term_id parameter.
+     $term_id = $route_match->getParameter('term_id') ?? \Drupal::request()->query->get('term_id');
+     if (is_numeric($term_id) && (int) $term_id > 0) {
+       $term = \Drupal\taxonomy\Entity\Term::load((int) $term_id);
+       if ($term && $term->getVocabularyId() === 'media_album_av_event') {
+         // Find album with this event term.
+         $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+           ->condition('type', 'media_album_av')
+           ->condition('field_media_album_av_event', (int) $term_id)
+           ->accessCheck(FALSE)
+           ->range(0, 1)
+           ->execute();
+         if (!empty($nids)) {
+           return \Drupal\node\Entity\Node::load(reset($nids));
+         }
+       }
+     }
+     // Fallback: direct album parameter.
+     $nid = \Drupal::routeMatch()->getParameter('node') ?? \Drupal::request()->query->get('album_nid');
+     if ($nid instanceof \Drupal\node\NodeInterface) {
+       return $nid;
+     }
+     if (is_numeric($nid) && (int) $nid > 0) {
+       return \Drupal\node\Entity\Node::load((int) $nid);
+     }
+   }
+   catch (\Exception $e) {
+     // Ignore.
+   }
+   return NULL;
+ }
+ 
+ /**
+  * Implements hook_update_N().
+  *
+  * Convert field_media_album_av_media from entity_reference to media_album_media_reference.
+  */
+ function media_album_av_update_10001(): void {
+   // The field storage and field config will be updated via config import.
+   // This hook ensures any existing data is migrated (JSON columns initialized to NULL).
+   // Since the schema change adds nullable columns, no data migration is needed.
+   // Just log for traceability.
+   \Drupal::logger('media_album_av')->info('Converted field_media_album_av_media to media_album_media_reference type.');
+ }

@@ -5,15 +5,16 @@ dependencies:
   module:
     - media
     - node
+    - media_album_av
 _core:
   default_config_hash: v_AsQosB0b2WLuIh5y0l63nAYnz09P1yxYW8F-kiyeA
 id: node.field_media_album_av_media
 field_name: field_media_album_av_media
 entity_type: node
-type: entity_reference
+type: media_album_media_reference
 settings:
   target_type: media
-module: core
+module: media_album_av
 locked: false
 cardinality: -1
 translatable: true

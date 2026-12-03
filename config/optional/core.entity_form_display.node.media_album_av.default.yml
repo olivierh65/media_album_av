@@ -99,19 +99,14 @@ content:
     settings: {  }
     third_party_settings: {  }
   field_media_album_av_media:
-    type: entity_browser_entity_reference
+    type: media_album_media_reference_widget
     weight: 8
     region: content
     settings:
-      entity_browser: media_directories_modal
-      field_widget_display: rendered_entity
-      field_widget_edit: true
-      field_widget_remove: true
-      field_widget_replace: false
-      open: false
-      field_widget_display_settings:
-        view_mode: default
-      selection_mode: selection_append
+      match_operator: CONTAINS
+      size: 60
+      placeholder: ''
+      match_limit: 10
     third_party_settings: {  }
   title:
     type: string_textfield

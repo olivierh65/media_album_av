@@ -1,0 +1,23 @@
+{#
+/**
+ * @file
+ * Theme override for media_album_media_reference_widget.
+ *
+ * Available variables:
+ * - element: The render element containing target_id, allowed_roles, allowed_users.
+ */
+#}
+<div{{ attributes.addClass('media-album-media-reference-widget') }}>
+  <div class="media-album-media-reference-widget__media">
+    {{ element.target_id }}
+  </div>
+  <details class="media-album-media-reference-widget__access">
+    <summary>{{ 'Access control'|t }}</summary>
+    <div class="media-album-media-reference-widget__roles">
+      {{ element.allowed_roles }}
+    </div>
+    <div class="media-album-media-reference-widget__users">
+      {{ element.allowed_users }}
+    </div>
+  </details>
+</div>

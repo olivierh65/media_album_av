@@ -604,6 +604,42 @@ function media_album_av_preprocess_media_album_av_dashboard(array &$variables): 
 }
 
 /**
+ * Implements hook_views_data_alter().
+ *
+ * The media_album_media_reference field type extends entity_reference but
+ * Views only runs processViewsDataForEntityReference() for the exact
+ * 'entity_reference' type. Without the 'relationship' metadata, any view
+ * using the field as a relationship crashes in HandlerBase::getEntityType().
+ * We copy the standard entity_reference relationship definition.
+ */
+function media_album_av_views_data_alter(array &$data): void {
+  foreach ($data as $table => &$table_data) {
+    if (!is_array($table_data)) {
+      continue;
+    }
+    foreach ($table_data as $key => &$entry) {
+      if (!is_array($entry) || !isset($entry['field'])) {
+        continue;
+      }
+      // Target entries generated for our custom field type columns.
+      if (($entry['field']['id'] ?? '') === 'field'
+        && str_starts_with($key, 'field_media_album_av_media')
+        && !isset($entry['relationship'])
+        && str_starts_with($table, 'node__field_media_album_av_media')) {
+        $entry['relationship'] = [
+          'base' => 'media_field_data',
+          'base field' => 'mid',
+          'real field' => 'field_media_album_av_media_target_id',
+          'label' => t('Media'),
+          'title' => t('Media'),
+          'id' => 'standard',
+        ];
+      }
+    }
+  }
+}
+
+/**
  * Implements hook_views_data().
  *
  * @return array<string, mixed>

@@ -78,13 +78,3 @@ dashboard:
   dependencies:
     - core/drupal
     - core/drupalSettings
-
-media_album_media_reference_widget:
-  version: 1.0
-  js:
-    js/media-album-media-reference-widget.js: {}
-  dependencies:
-    - core/drupal
-    - core/jquery
-    - core/once
-    - core/drupal.autocomplete

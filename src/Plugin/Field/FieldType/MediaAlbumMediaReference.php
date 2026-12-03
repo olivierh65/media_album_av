@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\media_album_av\Plugin\Field\FieldType;
 
-use Drupal\Core\Field\FieldItemBase;
+use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\Core\Field\FieldStorageDefinitionInterface;
+use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\TypedData\DataDefinition;
 
 /**
@@ -24,16 +25,13 @@ use Drupal\Core\TypedData\DataDefinition;
  *   }
  * )
  */
-class MediaAlbumMediaReference extends FieldItemBase {
+class MediaAlbumMediaReference extends EntityReferenceItem {
 
   /**
    * {@inheritdoc}
    */
   public static function schema(FieldStorageDefinitionInterface $field_definition) {
     $schema = parent::schema($field_definition);
-    $schema['columns']['target_id']['type'] = 'int';
-    $schema['columns']['target_id']['not null'] = FALSE;
-    $schema['columns']['target_id']['description'] = 'The ID of the target entity.';
 
     // Additional columns for access control.
     $schema['columns']['allowed_roles'] = [
@@ -49,10 +47,6 @@ class MediaAlbumMediaReference extends FieldItemBase {
       'description' => 'JSON array of user IDs allowed to view this media in this album.',
     ];
 
-    $schema['indexes'] = [
-      'target_id' => ['target_id'],
-    ];
-
     return $schema;
   }
 
@@ -60,16 +54,7 @@ class MediaAlbumMediaReference extends FieldItemBase {
    * {@inheritdoc}
    */
   public function isEmpty() {
-    $value = $this->get('target_id')->getValue();
-    return $value === NULL || $value === '' || $value === 0;
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  protected function setTargetId($target_id) {
-    parent::setTargetId($target_id);
-    return $this;
+    return parent::isEmpty() && empty($this->getAllowedRoles()) && empty($this->getAllowedUsers());
   }
 
   /**
@@ -162,16 +147,14 @@ class MediaAlbumMediaReference extends FieldItemBase {
   /**
    * {@inheritdoc}
    */
-  public function onChange() {
-    parent::onChange();
-    // Ensure JSON encoding when values are set via setValue().
-    $raw_roles = $this->get('allowed_roles')->getValue();
-    if (is_array($raw_roles)) {
-      $this->set('allowed_roles', json_encode($raw_roles));
-    }
-    $raw_users = $this->get('allowed_users')->getValue();
-    if (is_array($raw_users)) {
-      $this->set('allowed_users', json_encode($raw_users));
+  public function onChange($property_name, $notify = TRUE) {
+    parent::onChange($property_name, $notify);
+    // Normalize array values to JSON strings before storage.
+    foreach (['allowed_roles', 'allowed_users'] as $property) {
+      $raw = $this->get($property)->getValue();
+      if (is_array($raw)) {
+        $this->set($property, $raw ? json_encode(array_values($raw)) : NULL, FALSE);
+      }
     }
   }
 }

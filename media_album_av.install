@@ -268,3 +268,126 @@ function media_album_av_update_10304(): string {
   }
   return $message;
 }
+
+/**
+ * Convert field_media_album_av_media to media_album_media_reference.
+ *
+ * Drupal does not allow changing a field storage type in place, so this
+ * update creates a temporary field of the new type, copies the existing
+ * target_id values, deletes the old field, and renames the temporary one.
+ * The new allowed_roles / allowed_users columns default to NULL, which
+ * means public access (same behaviour as before).
+ */
+function media_album_av_update_10305(): string {
+  $entity_type = 'node';
+  $bundle = 'media_album_av';
+  $old_field_name = 'field_media_album_av_media';
+  $tmp_field_name = 'field_media_album_av_media_tmp';
+
+  $storage = \Drupal::entityTypeManager()->getStorage('field_storage_config');
+  $config_storage = \Drupal::entityTypeManager()->getStorage('field_config');
+
+  $old_storage = $storage->load("$entity_type.$old_field_name");
+  if (!$old_storage || $old_storage->getType() === 'media_album_media_reference') {
+    return t('Field @field is already of type media_album_media_reference.', ['@field' => $old_field_name]);
+  }
+
+  // 1. Create the temporary storage + field with the new type.
+  $tmp_storage = $storage->load("$entity_type.$tmp_field_name");
+  if (!$tmp_storage) {
+    $tmp_storage = $storage->create([
+      'field_name' => $tmp_field_name,
+      'entity_type' => $entity_type,
+      'type' => 'media_album_media_reference',
+      'cardinality' => $old_storage->getCardinality(),
+      'translatable' => $old_storage->isTranslatable(),
+      'settings' => ['target_type' => 'media'],
+    ]);
+    $tmp_storage->save();
+  }
+  $tmp_field = $config_storage->load("$entity_type.$bundle.$tmp_field_name");
+  if (!$tmp_field) {
+    $old_field = $config_storage->load("$entity_type.$bundle.$old_field_name");
+    $tmp_field = $config_storage->create([
+      'field_name' => $tmp_field_name,
+      'entity_type' => $entity_type,
+      'bundle' => $bundle,
+      'label' => $old_field ? $old_field->label() : 'Media',
+      'required' => FALSE,
+      'translatable' => FALSE,
+      'settings' => [
+        'handler' => 'default:media',
+        'handler_settings' => [
+          'target_bundles' => [
+            'image' => 'image',
+            'media_album_av_photo' => 'media_album_av_photo',
+            'media_album_av_video' => 'media_album_av_video',
+            'video' => 'video',
+          ],
+          'sort' => ['field' => '_none', 'direction' => 'ASC'],
+          'auto_create' => FALSE,
+          'auto_create_bundle' => 'media_album_av_photo',
+        ],
+      ],
+    ]);
+    $tmp_field->save();
+  }
+
+  // 2. Copy target_id values from the old field to the temporary one.
+  $nids = \Drupal::entityQuery('node')
+    ->condition('type', $bundle)
+    ->accessCheck(FALSE)
+    ->execute();
+  $copied = 0;
+  if ($nids) {
+    $nodes = \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids);
+    foreach ($nodes as $node) {
+      if (!$node->hasField($old_field_name) || $node->get($old_field_name)->isEmpty()) {
+        continue;
+      }
+      $values = [];
+      foreach ($node->get($old_field_name)->getValue() as $item) {
+        if (!empty($item['target_id'])) {
+          $values[] = ['target_id' => (int) $item['target_id']];
+        }
+      }
+      if ($values) {
+        $node->set($tmp_field_name, $values);
+        $node->save();
+        $copied++;
+      }
+    }
+  }
+
+  // 3. Delete the old field (config + data), then rename the temporary one.
+  $old_field = $config_storage->load("$entity_type.$bundle.$old_field_name");
+  if ($old_field) {
+    $old_field->delete();
+  }
+  $old_storage = $storage->load("$entity_type.$old_field_name");
+  if ($old_storage) {
+    $old_storage->delete();
+  }
+  field_purge_batch(1000);
+
+  $tmp_field = $config_storage->load("$entity_type.$bundle.$tmp_field_name");
+  $tmp_storage = $storage->load("$entity_type.$tmp_field_name");
+  if ($tmp_field && $tmp_storage) {
+    // Rename via config: delete + recreate is not needed; update IDs.
+    $tmp_field_config_name = $tmp_field->getConfigDependencyName();
+    $tmp_storage_config_name = $tmp_storage->getConfigDependencyName();
+    $config_factory = \Drupal::configFactory();
+    $field_data = $config_factory->getEditable($tmp_field_config_name)->getRawData();
+    $storage_data = $config_factory->getEditable($tmp_storage_config_name)->getRawData();
+    $field_data['id'] = "$entity_type.$bundle.$old_field_name";
+    $field_data['field_name'] = $old_field_name;
+    $storage_data['id'] = "$entity_type.$old_field_name";
+    $storage_data['field_name'] = $old_field_name;
+    $config_factory->getEditable("$entity_type.$bundle.$old_field_name")->setData($field_data)->save();
+    $config_factory->getEditable("$entity_type.$old_field_name")->setData($storage_data)->save();
+    $config_factory->getEditable($tmp_field_config_name)->delete();
+    $config_factory->getEditable($tmp_storage_config_name)->delete();
+  }
+
+  return t('Converted @count album(s): field_media_album_av_media is now media_album_media_reference.', ['@count' => $copied]);
+}

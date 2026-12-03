@@ -592,10 +592,6 @@ function media_album_av_theme(): array {
       ],
       'template' => 'media-album-av-dashboard-table',
     ],
-    'media_album_media_reference_widget' => [
-      'render element' => 'elements',
-      'template' => 'media-album-media-reference-widget',
-    ],
   ];
 }
 
@@ -953,17 +949,4 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
      // Ignore.
    }
    return NULL;
- }
- 
- /**
-  * Implements hook_update_N().
-  *
-  * Convert field_media_album_av_media from entity_reference to media_album_media_reference.
-  */
- function media_album_av_update_10001(): void {
-   // The field storage and field config will be updated via config import.
-   // This hook ensures any existing data is migrated (JSON columns initialized to NULL).
-   // Since the schema change adds nullable columns, no data migration is needed.
-   // Just log for traceability.
-   \Drupal::logger('media_album_av')->info('Converted field_media_album_av_media to media_album_media_reference type.');
  }

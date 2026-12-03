@@ -391,3 +391,63 @@ function media_album_av_update_10305(): string {
 
   return t('Converted @count album(s): field_media_album_av_media is now media_album_media_reference.', ['@count' => $copied]);
 }
+
+/**
+ * Add in_album_gallery column and migrate per-album visibility.
+ *
+ * The former global field_media_album_av_in_gallery lived on the media
+ * entity, so hiding a media hid it everywhere. The new in_album_gallery
+ * column lives on the album->media link: for each link, the value is
+ * copied from the media's global flag (FALSE => hidden in that album,
+ * otherwise visible).
+ */
+function media_album_av_update_10306(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+
+  foreach (['node__field_media_album_av_media', 'node_revision__field_media_album_av_media'] as $table) {
+    $short = str_replace(['node__', 'node_revision__'], '', $table);
+    $column = $short . '_in_album_gallery';
+    if ($schema->tableExists($table) && !$schema->fieldExists($table, $column)) {
+      $schema->addField($table, $column, [
+        'type' => 'int',
+        'size' => 'tiny',
+        'not null' => FALSE,
+        'default' => 1,
+        'description' => 'Whether this media is shown in this album gallery.',
+      ]);
+    }
+  }
+
+  // Migrate: for each album->media link, copy the media's global flag.
+  $mids_hidden = [];
+  try {
+    $query = \Drupal::entityQuery('media')
+      ->condition('field_media_album_av_in_gallery', 0)
+      ->accessCheck(FALSE);
+    // Only album media bundles have the flag; others are skipped silently.
+    $mids_hidden = array_values($query->execute());
+  }
+  catch (\Throwable $e) {
+    \Drupal::logger('media_album_av')->warning('in_album_gallery migration: could not query hidden media: @msg', ['@msg' => $e->getMessage()]);
+  }
+
+  $updated = 0;
+  if (!empty($mids_hidden)) {
+    $updated = (int) $database->update('node__field_media_album_av_media')
+      ->fields(['field_media_album_av_media_in_album_gallery' => 0])
+      ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+      ->execute();
+    try {
+      $database->update('node_revision__field_media_album_av_media')
+        ->fields(['field_media_album_av_media_in_album_gallery' => 0])
+        ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+        ->execute();
+    }
+    catch (\Throwable $e) {
+      // Revision table may not exist in all setups; data table is authoritative.
+    }
+  }
+
+  return t('Added in_album_gallery column; @count link(s) marked hidden from global flag.', ['@count' => $updated]);
+}

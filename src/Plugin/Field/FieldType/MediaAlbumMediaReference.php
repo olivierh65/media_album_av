@@ -46,6 +46,16 @@ class MediaAlbumMediaReference extends EntityReferenceItem {
       'not null' => FALSE,
       'description' => 'JSON array of user IDs allowed to view this media in this album.',
     ];
+    // Per-album gallery visibility flag. Replaces the former global
+    // field_media_album_av_in_gallery on the media entity: a media can be
+    // hidden in one album while staying visible in another.
+    $schema['columns']['in_album_gallery'] = [
+      'type' => 'int',
+      'size' => 'tiny',
+      'not null' => FALSE,
+      'default' => 1,
+      'description' => 'Whether this media is shown in this album gallery (1 = visible, 0 = hidden).',
+    ];
 
     return $schema;
   }
@@ -54,7 +64,29 @@ class MediaAlbumMediaReference extends EntityReferenceItem {
    * {@inheritdoc}
    */
   public function isEmpty() {
-    return parent::isEmpty() && empty($this->getAllowedRoles()) && empty($this->getAllowedUsers());
+    return parent::isEmpty() && empty($this->getAllowedRoles()) && empty($this->getAllowedUsers()) && $this->isInAlbumGallery();
+  }
+
+  /**
+   * Whether this media is visible in this album's gallery.
+   *
+   * NULL (never set) means visible, preserving backward compatibility with
+   * rows created before the column existed.
+   */
+  public function isInAlbumGallery(): bool {
+    $value = $this->get('in_album_gallery')->getValue();
+    if ($value === NULL || $value === '') {
+      return TRUE;
+    }
+    return (bool) $value;
+  }
+
+  /**
+   * Set the per-album gallery visibility flag.
+   */
+  public function setInAlbumGallery(bool $visible): self {
+    $this->set('in_album_gallery', $visible ? 1 : 0);
+    return $this;
   }
 
   /**
@@ -140,6 +172,10 @@ class MediaAlbumMediaReference extends EntityReferenceItem {
     $properties['allowed_users'] = DataDefinition::create('string')
       ->setLabel(t('Allowed users'))
       ->setDescription('JSON array of user IDs allowed to view this media in this album.');
+
+    $properties['in_album_gallery'] = DataDefinition::create('boolean')
+      ->setLabel(t('Show in album gallery'))
+      ->setDescription('Whether this media is shown in this album gallery.');
 
     return $properties;
   }

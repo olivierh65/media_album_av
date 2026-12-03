@@ -35,9 +35,11 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
     $item = $items[$delta] ?? NULL;
     $default_roles = [];
     $default_users = [];
+    $default_visible = TRUE;
     if ($item) {
       $default_roles = method_exists($item, 'getAllowedRoles') ? $item->getAllowedRoles() : [];
       $default_users = method_exists($item, 'getAllowedUsers') ? $item->getAllowedUsers() : [];
+      $default_visible = method_exists($item, 'isInAlbumGallery') ? $item->isInAlbumGallery() : TRUE;
     }
 
     $roles = Role::loadMultiple();
@@ -65,6 +67,13 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
       '#tags' => TRUE,
       '#size' => 60,
       '#placeholder' => $this->t('Enter usernames'),
+    ];
+
+    $element['in_album_gallery'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Show in this album gallery'),
+      '#description' => $this->t('Uncheck to hide this media in this album only. Other albums are unaffected.'),
+      '#default_value' => $default_visible ? 1 : 0,
     ];
 
     return $element;
@@ -107,6 +116,8 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
       }
       $value['allowed_roles'] = $roles ? json_encode(array_values($roles)) : NULL;
       $value['allowed_users'] = $user_ids ? json_encode(array_values(array_unique($user_ids))) : NULL;
+      // Gallery visibility: checkbox unchecked => 0 (hidden in this album).
+      $value['in_album_gallery'] = empty($value['in_album_gallery']) ? 0 : 1;
     }
     return $values;
   }

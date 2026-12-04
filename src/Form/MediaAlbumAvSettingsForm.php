@@ -521,7 +521,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
 
     // Find the media reference field.
     foreach ($node_fields as $field_name => $field_def) {
-      if ($field_def->getType() === 'entity_reference' &&
+      if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference') &&
           $field_def->getSetting('target_type') === 'media') {
 
         // Get the handler settings which contains target bundles.

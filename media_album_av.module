@@ -823,7 +823,7 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
     $media_field_name = NULL;
 
     foreach ($node_fields as $field_name => $field_def) {
-      if ($field_def->getType() === 'entity_reference' &&
+      if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference') &&
           $field_def->getSetting('target_type') === 'media') {
         $media_field_name = $field_name;
         break;

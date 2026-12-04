@@ -665,7 +665,7 @@ class CreateAlbumForm extends FormBase {
     $media_bundles = [];
 
     foreach ($node_fields as $field_def) {
-      if ($field_def->getType() === 'entity_reference'
+      if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference')
         && $field_def->getSetting('target_type') === 'media') {
         $handler_settings = $field_def->getSetting('handler_settings') ?? [];
         foreach (($handler_settings['target_bundles'] ?? []) as $bundle) {

@@ -127,7 +127,10 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'category' => $category,
         'created' => $album->getCreatedTime(),
         'url' => $album->toUrl('canonical', ['absolute' => TRUE])->toString(),
-        'edit_url' => Url::fromRoute('view.media_album_av_editor.media_album_av_editor', ['nid' => $nid], ['absolute' => TRUE])->toString(),
+        'edit_url' => Url::fromRoute('view.media_album_av_editor.media_album_av_editor', [], [
+          'absolute' => TRUE,
+          'query' => ['album_title_filter' => $nid],
+        ])->toString(),
         'view_url' => $event_term ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString() : '',
         'delete_url' => Url::fromRoute('media_album_av.delete_album', ['node' => $nid], ['absolute' => TRUE])->toString(),
       ];

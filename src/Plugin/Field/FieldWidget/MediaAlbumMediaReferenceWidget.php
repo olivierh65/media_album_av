@@ -83,13 +83,81 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
    * {@inheritdoc}
    */
   public function massageFormValues(array $values, array $form, FormStateInterface $form_state) {
-    $values = parent::massageFormValues($values, $form, $form_state);
-    foreach ($values as $delta => &$value) {
-      if (!is_array($value)) {
-        continue;
+    // Si $values est un item unique (a une clé 'target_id' au premier niveau)
+    // et non une liste de deltas, l'envelopper dans un tableau.
+    if (array_key_exists('target_id', $values) && !isset($values[0])) {
+      $values = [0 => $values];
+    }
+    // Le widget parent EntityReferenceAutocompleteWidget::massageFormValues()
+    // fait $value['target_id'] sur chaque valeur, donc chaque entrée doit être
+    // un tableau avec clé 'target_id'. On ne lui passe donc pas de chaînes brutes.
+    // On extrait d'abord les target_id, on appelle le parent sur des tableaux,
+    // puis on réinjecte les sous-éléments personnalisés.
+    $parent_values = [];
+    $extra_data = [];
+    foreach ($values as $delta => $value) {
+      if (is_string($value)) {
+        // Chaîne brute = ID de média.
+        $parent_values[$delta] = ['target_id' => ($value === '' ? NULL : $value)];
+        $extra_data[$delta] = [
+          'allowed_roles' => [],
+          'allowed_users' => [],
+          'in_album_gallery' => 1,
+        ];
       }
-      // Normalize roles: checkboxes return 0 for unchecked.
-      $roles = $value['allowed_roles'] ?? [];
+      elseif (is_array($value)) {
+        // Normaliser target_id : il peut être un scalaire, un tableau
+        // ['target_id' => X] (autocomplétion), ou absent.
+        $raw_target = $value['target_id'] ?? NULL;
+        if (is_array($raw_target)) {
+          $raw_target = $raw_target['target_id'] ?? NULL;
+        }
+        if (is_array($raw_target)) {
+          $raw_target = reset($raw_target) ?: NULL;
+        }
+        $parent_values[$delta] = [
+          'target_id' => $raw_target,
+        ];
+        $extra_data[$delta] = [
+          'allowed_roles' => $value['allowed_roles'] ?? [],
+          'allowed_users' => $value['allowed_users'] ?? [],
+          'in_album_gallery' => $value['in_album_gallery'] ?? 1,
+        ];
+      }
+      else {
+        $parent_values[$delta] = ['target_id' => NULL];
+        $extra_data[$delta] = [
+          'allowed_roles' => [],
+          'allowed_users' => [],
+          'in_album_gallery' => 1,
+        ];
+      }
+    }
+    unset($value);
+
+    // Le parent ne fait que gérer l'autocréation (target_id = tableau).
+    $parent_values = parent::massageFormValues($parent_values, $form, $form_state);
+
+    // Reconstruire les valeurs complètes.
+    foreach ($parent_values as $delta => &$value) {
+      // Après le parent, $value est un tableau ['target_id' => ...].
+      // Normaliser : target_id peut encore être imbriqué (autocréation).
+      $target_id = is_array($value) ? ($value['target_id'] ?? NULL) : NULL;
+      while (is_array($target_id) && isset($target_id['target_id'])) {
+        $target_id = $target_id['target_id'];
+      }
+      if (is_array($target_id)) {
+        $target_id = reset($target_id) ?: NULL;
+        if (is_array($target_id) && isset($target_id['target_id'])) {
+          $target_id = $target_id['target_id'];
+        }
+      }
+      if ($target_id !== NULL && !is_scalar($target_id) && !($target_id instanceof \Drupal\Core\Entity\EntityInterface)) {
+        $target_id = NULL;
+      }
+
+      // Normaliser les rôles.
+      $roles = $extra_data[$delta]['allowed_roles'] ?? [];
       if (is_array($roles)) {
         $roles = array_values(array_filter($roles, function ($v) {
           return !empty($v) && $v !== 0 && $v !== '0';
@@ -98,8 +166,9 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
       else {
         $roles = [];
       }
-      // Normalize users: entity_autocomplete tags return entities or IDs.
-      $users = $value['allowed_users'] ?? [];
+
+      // Normaliser les utilisateurs.
+      $users = $extra_data[$delta]['allowed_users'] ?? [];
       $user_ids = [];
       if (is_array($users)) {
         foreach ($users as $user) {
@@ -114,12 +183,17 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
           }
         }
       }
-      $value['allowed_roles'] = $roles ? json_encode(array_values($roles)) : NULL;
-      $value['allowed_users'] = $user_ids ? json_encode(array_values(array_unique($user_ids))) : NULL;
-      // Gallery visibility: checkbox unchecked => 0 (hidden in this album).
-      $value['in_album_gallery'] = empty($value['in_album_gallery']) ? 0 : 1;
+
+      $value = [
+        'target_id' => $target_id,
+        'allowed_roles' => $roles ? json_encode(array_values($roles)) : NULL,
+        'allowed_users' => $user_ids ? json_encode(array_values(array_unique($user_ids))) : NULL,
+        'in_album_gallery' => !empty($extra_data[$delta]['in_album_gallery']) ? 1 : 0,
+      ];
     }
-    return $values;
+    unset($value);
+
+    return $parent_values;
   }
 
 }

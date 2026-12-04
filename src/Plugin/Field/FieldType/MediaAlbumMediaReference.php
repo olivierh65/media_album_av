@@ -20,9 +20,6 @@ use Drupal\Core\TypedData\DataDefinition;
  *   default_widget = "media_album_media_reference_widget",
  *   default_formatter = "entity_reference_label",
  *   list_class = "\Drupal\Core\Field\EntityReferenceFieldItemList",
- *   constraints = {
- *     "EntityReference" = {}
- *   }
  * )
  */
 class MediaAlbumMediaReference extends EntityReferenceItem {
@@ -178,6 +175,32 @@ class MediaAlbumMediaReference extends EntityReferenceItem {
       ->setDescription('Whether this media is shown in this album gallery.');
 
     return $properties;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function setValue($values, $notify = TRUE) {
+    // Normaliser target_id avant que le parent ne tente de l'écrire dans
+    // la propriété 'entity' : un tableau (autocomplétion imbriquée, bouton
+    // "add more", etc.) provoque "Value is not a valid entity."
+    if (is_array($values) && array_key_exists('target_id', $values)) {
+      $target_id = $values['target_id'];
+      while (is_array($target_id) && isset($target_id['target_id'])) {
+        $target_id = $target_id['target_id'];
+      }
+      if (is_array($target_id)) {
+        $target_id = reset($target_id) ?: NULL;
+        if (is_array($target_id) && isset($target_id['target_id'])) {
+          $target_id = $target_id['target_id'];
+        }
+      }
+      if ($target_id !== NULL && !is_scalar($target_id) && !($target_id instanceof \Drupal\Core\Entity\EntityInterface)) {
+        $target_id = NULL;
+      }
+      $values['target_id'] = $target_id;
+    }
+    parent::setValue($values, $notify);
   }
 
   /**

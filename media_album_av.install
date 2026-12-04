@@ -804,3 +804,79 @@ function media_album_av_update_10307(): string {
   }
   return $message;
 }
+
+/**
+ * Removes stale Colorbox dependencies from the Full HTML text format.
+ *
+ * The Full HTML format on some environments has a dependency on the Colorbox
+ * media view mode (core.entity_view_mode.media.media_colorbox) which may not
+ * exist if the Colorbox module is not installed. This causes config import
+ * validation to fail with "La configuration filter.format.full_html dépend de
+ * la configuration core.entity_view_mode.media.media_colorbox qui n'existera
+ * pas après l'importation."
+ *
+ * This update removes the orphaned dependency and the associated Colorbox
+ * view mode configs if they exist.
+ */
+function media_album_av_update_10308(): string {
+  $messages = [];
+
+  // 1) Clean filter.format.full_html
+  $config = \Drupal::configFactory()->getEditable('filter.format.full_html');
+  $data = $config->get();
+
+  $changed = FALSE;
+
+  // Remove core.entity_view_mode.media.media_colorbox from dependencies.config
+  if (isset($data['dependencies']['config'])) {
+    $before = count($data['dependencies']['config']);
+    $data['dependencies']['config'] = array_values(array_filter(
+      $data['dependencies']['config'],
+      fn($v) => $v !== 'core.entity_view_mode.media.media_colorbox'
+    ));
+    if (count($data['dependencies']['config']) < $before) {
+      $changed = TRUE;
+      $messages[] = t('Removed Colorbox view mode dependency from filter.format.full_html.');
+    }
+  }
+
+  // Remove media_colorbox from media_embed allowed_view_modes
+  if (isset($data['filters']['media_embed']['settings']['allowed_view_modes'])) {
+    $allowed = $data['filters']['media_embed']['settings']['allowed_view_modes'];
+    if (in_array('media_colorbox', $allowed, TRUE)) {
+      $data['filters']['media_embed']['settings']['allowed_view_modes'] = array_values(array_filter(
+        $allowed,
+        fn($k) => $k !== 'media_colorbox'
+      ));
+      $changed = TRUE;
+      $messages[] = t('Removed media_colorbox from allowed view modes in media_embed filter.');
+    }
+  }
+
+  if ($changed) {
+    $config->setData($data)->save();
+    $messages[] = t('Updated filter.format.full_html.');
+  }
+
+  // 2) Delete orphaned Colorbox view mode configs if they exist
+  $storage = \Drupal::service('config.storage');
+  $deleted = [];
+  foreach([
+    'core.entity_view_mode.media.media_colorbox',
+    'core.entity_view_display.media.image.media_colorbox',
+  ] as $name) {
+    if ($storage->exists($name)) {
+      $storage->delete($name);
+      $deleted[] = $name;
+    }
+  }
+  if (!empty($deleted)) {
+    $messages[] = t('Deleted orphaned Colorbox configs: @names', ['@names' => implode(', ', $deleted)]);
+  }
+
+  if (empty($messages)) {
+    return t('No stale Colorbox dependencies found; nothing to do.');
+  }
+
+  return implode(' ', $messages);
+}

@@ -49,7 +49,10 @@ class AlbumFileDownloadController extends FileDownloadController {
             'Cache-Control' => 'private, no-cache, must-revalidate',
           ];
 
-          return new \Symfony\Component\HttpFoundation\BinaryFileResponse($uri, 200, $headers, TRUE);
+          // Comme le natif FileDownloadController : $public = FALSE pour
+          // préserver nos en-têtes (TRUE forçait setPublic() qui écrase
+          // Cache-Control en "public" et casse le streaming vidéo).
+          return new \Symfony\Component\HttpFoundation\BinaryFileResponse($uri, 200, $headers, FALSE);
         }
       }
     }

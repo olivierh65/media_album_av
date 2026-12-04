@@ -274,7 +274,8 @@ function media_album_av_update_10304(): string {
  *
  * Drupal does not allow changing a field storage type in place, so this
  * update creates a temporary field of the new type, copies the existing
- * target_id values, deletes the old field, and renames the temporary one.
+ * target_id values, deletes the old field, then promotes the temporary field
+ * to the final name and copies its data into the final tables.
  * The new allowed_roles / allowed_users columns default to NULL, which
  * means public access (same behaviour as before).
  */
@@ -359,7 +360,9 @@ function media_album_av_update_10305(): string {
     }
   }
 
-  // 3. Delete the old field (config + data), then rename the temporary one.
+  // 3. Delete the old field (config + data). The repair helper then promotes
+  //    the temporary field to the final name, copies its data into the final
+  //    tables and removes the temporary field and tables.
   $old_field = $config_storage->load("$entity_type.$bundle.$old_field_name");
   if ($old_field) {
     $old_field->delete();
@@ -370,26 +373,387 @@ function media_album_av_update_10305(): string {
   }
   field_purge_batch(1000);
 
-  $tmp_field = $config_storage->load("$entity_type.$bundle.$tmp_field_name");
-  $tmp_storage = $storage->load("$entity_type.$tmp_field_name");
-  if ($tmp_field && $tmp_storage) {
-    // Rename via config: delete + recreate is not needed; update IDs.
-    $tmp_field_config_name = $tmp_field->getConfigDependencyName();
-    $tmp_storage_config_name = $tmp_storage->getConfigDependencyName();
-    $config_factory = \Drupal::configFactory();
-    $field_data = $config_factory->getEditable($tmp_field_config_name)->getRawData();
-    $storage_data = $config_factory->getEditable($tmp_storage_config_name)->getRawData();
-    $field_data['id'] = "$entity_type.$bundle.$old_field_name";
-    $field_data['field_name'] = $old_field_name;
-    $storage_data['id'] = "$entity_type.$old_field_name";
-    $storage_data['field_name'] = $old_field_name;
-    $config_factory->getEditable("$entity_type.$bundle.$old_field_name")->setData($field_data)->save();
-    $config_factory->getEditable("$entity_type.$old_field_name")->setData($storage_data)->save();
-    $config_factory->getEditable($tmp_field_config_name)->delete();
-    $config_factory->getEditable($tmp_storage_config_name)->delete();
+  $repair = media_album_av_repair_album_media_field();
+  $message = t('Converted @count album(s): field_media_album_av_media is now media_album_media_reference.', ['@count' => $copied]);
+  if (!empty($repair['messages'])) {
+    $message .= ' ' . implode(' ', $repair['messages']);
   }
 
-  return t('Converted @count album(s): field_media_album_av_media is now media_album_media_reference.', ['@count' => $copied]);
+  return $message;
+}
+
+/**
+ * Copies data from temporary field tables to the final field tables.
+ *
+ * Renaming a dedicated field table is not sufficient because every field
+ * column is prefixed with the field name. The rows are therefore copied while
+ * mapping each source column to its destination column, then the temporary
+ * tables are removed.
+ *
+ * @param string $source_field_name
+ *   The temporary field name.
+ * @param string $destination_field_name
+ *   The final field name.
+ *
+ * @return bool
+ *   TRUE if at least one table was copied.
+ */
+function media_album_av_copy_field_data(string $source_field_name, string $destination_field_name): bool {
+  $entity_type = 'node';
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $field_manager = \Drupal::service('entity_field.manager');
+  $field_manager->clearCachedFieldDefinitions();
+  $definitions = $field_manager->getFieldStorageDefinitions($entity_type);
+  if (!isset($definitions[$destination_field_name])) {
+    return FALSE;
+  }
+
+  $definition = $definitions[$destination_field_name];
+  $node_storage = \Drupal::entityTypeManager()->getStorage($entity_type);
+  $table_mapping = $node_storage->getTableMapping($definitions);
+  $field_columns = array_values($table_mapping->getColumnNames($destination_field_name));
+  $destination_columns = array_merge(
+    ['bundle', 'deleted', 'entity_id', 'revision_id', 'langcode', 'delta'],
+    $field_columns
+  );
+
+  $copied = FALSE;
+  $tables_to_drop = [];
+  foreach (["{$entity_type}__", "{$entity_type}_revision__"] as $prefix) {
+    $source_table = $prefix . $source_field_name;
+    $destination_table = $prefix . $destination_field_name;
+    if (!$schema->tableExists($source_table) || !$schema->tableExists($destination_table)) {
+      continue;
+    }
+
+    // Never duplicate rows: only copy into an empty destination table.
+    $destination_rows = (int) $database->select($destination_table)
+      ->countQuery()
+      ->execute()
+      ->fetchField();
+    if ($destination_rows > 0) {
+      continue;
+    }
+
+    $select = $database->select($source_table, 'source');
+    $insert_columns = [];
+    foreach ($destination_columns as $destination_column) {
+      if (str_starts_with($destination_column, $destination_field_name . '_')) {
+        $suffix = substr($destination_column, strlen($destination_field_name) + 1);
+        $source_column = $source_field_name . '_' . $suffix;
+      }
+      else {
+        $source_column = $destination_column;
+      }
+      if ($schema->fieldExists($source_table, $source_column)) {
+        $select->addField('source', $source_column);
+        $insert_columns[] = $destination_column;
+      }
+    }
+
+    if (empty($insert_columns)) {
+      continue;
+    }
+
+    $database->insert($destination_table)
+      ->fields($insert_columns)
+      ->from($select)
+      ->execute();
+    $tables_to_drop[] = $source_table;
+    $copied = TRUE;
+  }
+
+  // Remove the temporary tables whose data was successfully copied.
+  foreach ($tables_to_drop as $table) {
+    $schema->dropTable($table);
+  }
+
+  return $copied;
+}
+
+/**
+ * Repairs the album media field after the field type conversion.
+ *
+ * Update 10305 originally renamed the field storage configuration without
+ * moving the dedicated database tables, and wrote the new configuration under
+ * invalid names. This helper is idempotent and brings the storage, instance
+ * and data tables back to a consistent state, recovering data left in the
+ * field_media_album_av_media_tmp tables.
+ *
+ * @return array
+ *   An array with 'repaired' (bool), 'schema_repaired' (bool) and 'messages'
+ *   (list of strings).
+ */
+function media_album_av_repair_album_media_field(): array {
+  $entity_type = 'node';
+  $bundle = 'media_album_av';
+  $field_name = 'field_media_album_av_media';
+  $tmp_field_name = $field_name . '_tmp';
+  $messages = [];
+  $repaired = FALSE;
+  $schema_repaired = FALSE;
+
+  $config_factory = \Drupal::configFactory();
+  $storage_storage = \Drupal::entityTypeManager()->getStorage('field_storage_config');
+  $field_storage = \Drupal::entityTypeManager()->getStorage('field_config');
+
+  // 1. Remove invalid config names written by the first version of 10305.
+  foreach (["$entity_type.$field_name", "$entity_type.$bundle.$field_name"] as $orphan_name) {
+    $orphan = $config_factory->getEditable($orphan_name);
+    if (!$orphan->isNew()) {
+      $orphan->delete();
+      $messages[] = t('Removed invalid configuration @name.', ['@name' => $orphan_name]);
+      $repaired = TRUE;
+    }
+  }
+
+  // 2. Ensure the final field storage exists with the expected field type.
+  $storage_storage->resetCache();
+  $final_storage = $storage_storage->load("$entity_type.$field_name");
+  $tmp_storage = $storage_storage->load("$entity_type.$tmp_field_name");
+
+  if (!$final_storage) {
+    $values = $tmp_storage ? $tmp_storage->toArray() : [];
+    unset($values['uuid'], $values['dependencies'], $values['_core']);
+    $values['id'] = "$entity_type.$field_name";
+    $values['field_name'] = $field_name;
+    $values['entity_type'] = $entity_type;
+    $values['type'] = 'media_album_media_reference';
+    $values['module'] = 'media_album_av';
+    $values['settings'] = ['target_type' => 'media'] + (array) ($values['settings'] ?? []);
+    $values['cardinality'] = $values['cardinality'] ?? -1;
+    $values['translatable'] = $values['translatable'] ?? TRUE;
+    $final_storage = $storage_storage->create($values);
+    $final_storage->save();
+    $messages[] = t('Recreated field storage @field.', ['@field' => $field_name]);
+    $repaired = TRUE;
+    $schema_repaired = TRUE;
+  }
+  elseif ($final_storage->getType() !== 'media_album_media_reference') {
+    $config = $config_factory->getEditable($final_storage->getConfigDependencyName());
+    $data = $config->getRawData();
+    $data['type'] = 'media_album_media_reference';
+    $data['module'] = 'media_album_av';
+    $data['settings'] = ['target_type' => 'media'] + (array) ($data['settings'] ?? []);
+    $config->setData($data)->save();
+    $storage_storage->resetCache();
+    \Drupal::service('entity_field.manager')->clearCachedFieldDefinitions();
+    $final_storage = $storage_storage->load("$entity_type.$field_name");
+    $messages[] = t('Changed field storage @field to media_album_media_reference.', ['@field' => $field_name]);
+    $repaired = TRUE;
+    $schema_repaired = TRUE;
+  }
+
+  if (!$final_storage) {
+    $messages[] = t('Unable to load or create field storage @field.', ['@field' => $field_name]);
+    return ['repaired' => $repaired, 'schema_repaired' => $schema_repaired, 'messages' => $messages];
+  }
+
+  // 3. Make sure the entity system has installed the field storage schema.
+  $schema = \Drupal::database()->schema();
+  $data_table = "{$entity_type}__{$field_name}";
+  $revision_table = "{$entity_type}_revision__{$field_name}";
+  $had_data_table = $schema->tableExists($data_table);
+  $had_revision_table = $schema->tableExists($revision_table);
+  \Drupal::service('entity_field.manager')->clearCachedFieldDefinitions();
+  $storage_storage->resetCache();
+  $final_storage = $storage_storage->load("$entity_type.$field_name");
+  $provider = $final_storage->getTypeProvider() ?: 'media_album_av';
+  \Drupal::service('entity.definition_update_manager')
+    ->installFieldStorageDefinition($field_name, $entity_type, $provider, $final_storage);
+  if ((!$had_data_table && $schema->tableExists($data_table)) || (!$had_revision_table && $schema->tableExists($revision_table))) {
+    $messages[] = t('Created the data tables for @field.', ['@field' => $field_name]);
+    $schema_repaired = TRUE;
+  }
+
+  // 4. Add any missing columns to the data and revision tables.
+  $field_manager = \Drupal::service('entity_field.manager');
+  $field_manager->clearCachedFieldDefinitions();
+  $definitions = $field_manager->getFieldStorageDefinitions($entity_type);
+  if (isset($definitions[$field_name])) {
+    $definition = $definitions[$field_name];
+    $node_storage = \Drupal::entityTypeManager()->getStorage($entity_type);
+    $table_mapping = $node_storage->getTableMapping($definitions);
+    $tables = [
+      $table_mapping->getDedicatedDataTableName($definition),
+      $table_mapping->getDedicatedRevisionTableName($definition),
+    ];
+    $column_names = $table_mapping->getColumnNames($field_name);
+    $columns = $definition->getColumns();
+    foreach (array_unique(array_filter($tables)) as $table) {
+      if (!$schema->tableExists($table)) {
+        continue;
+      }
+      foreach ($column_names as $property_name => $column_name) {
+        if (isset($columns[$property_name]) && !$schema->fieldExists($table, $column_name)) {
+          $schema->addField($table, $column_name, $columns[$property_name]);
+          $messages[] = t('Added column @column to @table.', ['@column' => $column_name, '@table' => $table]);
+          $repaired = TRUE;
+          $schema_repaired = TRUE;
+        }
+      }
+    }
+  }
+
+  // 5. Copy any data left in the temporary field tables and remove them.
+  if (media_album_av_copy_field_data($tmp_field_name, $field_name)) {
+    $messages[] = t('Copied data from temporary tables to @field.', ['@field' => $field_name]);
+    $repaired = TRUE;
+    $schema_repaired = TRUE;
+  }
+
+  // 6. Ensure the field instance exists on the album bundle.
+  $field_storage->resetCache();
+  $final_field = $field_storage->load("$entity_type.$bundle.$field_name");
+  $tmp_field = $field_storage->load("$entity_type.$bundle.$tmp_field_name");
+  if (!$final_field) {
+    $values = $tmp_field ? $tmp_field->toArray() : [];
+    unset($values['uuid'], $values['dependencies'], $values['_core']);
+    $values['id'] = "$entity_type.$bundle.$field_name";
+    $values['field_name'] = $field_name;
+    $values['entity_type'] = $entity_type;
+    $values['bundle'] = $bundle;
+    $values['field_type'] = 'media_album_media_reference';
+    $values += [
+      'label' => 'Media',
+      'description' => '',
+      'required' => FALSE,
+      'translatable' => FALSE,
+      'default_value' => [],
+      'default_value_callback' => '',
+      'settings' => [
+        'handler' => 'default:media',
+        'handler_settings' => [
+          'target_bundles' => [
+            'image' => 'image',
+            'media_album_av_photo' => 'media_album_av_photo',
+            'media_album_av_video' => 'media_album_av_video',
+            'video' => 'video',
+          ],
+          'sort' => ['field' => '_none', 'direction' => 'ASC'],
+          'auto_create' => FALSE,
+          'auto_create_bundle' => 'media_album_av_photo',
+        ],
+      ],
+    ];
+    $final_field = $field_storage->create($values);
+    $final_field->save();
+    $messages[] = t('Recreated field instance @field.', ['@field' => "$bundle.$field_name"]);
+    $repaired = TRUE;
+  }
+  elseif ($final_field->getType() !== 'media_album_media_reference') {
+    $config = $config_factory->getEditable($final_field->getConfigDependencyName());
+    $data = $config->getRawData();
+    $data['field_type'] = 'media_album_media_reference';
+    $config->setData($data)->save();
+    $messages[] = t('Updated field instance @field to media_album_media_reference.', ['@field' => "$bundle.$field_name"]);
+    $repaired = TRUE;
+  }
+
+  // 7. Ensure the form display uses the new widget.
+  $form_display = EntityFormDisplay::load("$entity_type.$bundle.default");
+  if ($form_display) {
+    $component = $form_display->getComponent($field_name);
+    if (!$component || ($component['type'] ?? '') !== 'media_album_media_reference_widget') {
+      $form_display->setComponent($field_name, [
+        'type' => 'media_album_media_reference_widget',
+        'weight' => $component['weight'] ?? 8,
+        'region' => $component['region'] ?? 'content',
+        'settings' => $component['settings'] ?? [
+          'match_operator' => 'CONTAINS',
+          'size' => 60,
+          'placeholder' => '',
+          'match_limit' => 10,
+        ],
+        'third_party_settings' => $component['third_party_settings'] ?? [],
+      ])->save();
+      $messages[] = t('Updated the @field form widget.', ['@field' => $field_name]);
+      $repaired = TRUE;
+    }
+  }
+
+  // 8. Remove temporary configuration.
+  foreach ([
+    "field.storage.$entity_type.$tmp_field_name",
+    "field.field.$entity_type.$bundle.$tmp_field_name",
+  ] as $config_name) {
+    $config = $config_factory->getEditable($config_name);
+    if (!$config->isNew()) {
+      $config->delete();
+      $messages[] = t('Removed temporary configuration @name.', ['@name' => $config_name]);
+      $repaired = TRUE;
+    }
+  }
+
+  // 9. Forget the temporary field in the installed schema repositories.
+  $last_installed = \Drupal::service('entity.last_installed_schema.repository');
+  $installed_definitions = $last_installed->getLastInstalledFieldStorageDefinitions($entity_type);
+  if (isset($installed_definitions[$tmp_field_name])) {
+    $last_installed->deleteLastInstalledFieldStorageDefinition($installed_definitions[$tmp_field_name]);
+    $messages[] = t('Removed temporary field schema data for @field.', ['@field' => $tmp_field_name]);
+    $repaired = TRUE;
+  }
+  \Drupal::keyValue('entity.storage_schema.sql')->delete("$entity_type.field_schema_data.$tmp_field_name");
+
+  \Drupal::service('entity_field.manager')->clearCachedFieldDefinitions();
+  $storage_storage->resetCache();
+  $field_storage->resetCache();
+
+  return ['repaired' => $repaired, 'schema_repaired' => $schema_repaired, 'messages' => $messages];
+}
+
+/**
+ * Migrates the global media visibility flag to the per-album link column.
+ *
+ * @return int
+ *   The number of album->media links marked as hidden.
+ */
+function media_album_av_migrate_album_gallery_flag(): int {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $data_table = 'node__field_media_album_av_media';
+  $revision_table = 'node_revision__field_media_album_av_media';
+  $column = 'field_media_album_av_media_in_album_gallery';
+
+  if (!$schema->tableExists($data_table) || !$schema->fieldExists($data_table, $column)) {
+    return 0;
+  }
+
+  $mids_hidden = [];
+  try {
+    $mids_hidden = array_values(\Drupal::entityQuery('media')
+      ->condition('field_media_album_av_in_gallery', 0)
+      ->accessCheck(FALSE)
+      ->execute());
+  }
+  catch (\Throwable $e) {
+    \Drupal::logger('media_album_av')->warning('in_album_gallery migration: could not query hidden media: @msg', ['@msg' => $e->getMessage()]);
+    return 0;
+  }
+
+  if (empty($mids_hidden)) {
+    return 0;
+  }
+
+  $updated = (int) $database->update($data_table)
+    ->fields([$column => 0])
+    ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+    ->execute();
+
+  if ($schema->tableExists($revision_table) && $schema->fieldExists($revision_table, $column)) {
+    try {
+      $database->update($revision_table)
+        ->fields([$column => 0])
+        ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+        ->execute();
+    }
+    catch (\Throwable $e) {
+      // The data table is authoritative; revisions are best effort.
+    }
+  }
+
+  return $updated;
 }
 
 /**
@@ -402,52 +766,41 @@ function media_album_av_update_10305(): string {
  * otherwise visible).
  */
 function media_album_av_update_10306(): string {
-  $database = \Drupal::database();
-  $schema = $database->schema();
+  // Repair the field schema first: update 10305 may have left the physical
+  // tables under their temporary name, which made this update crash.
+  $repair = media_album_av_repair_album_media_field();
+  $updated = media_album_av_migrate_album_gallery_flag();
 
-  foreach (['node__field_media_album_av_media', 'node_revision__field_media_album_av_media'] as $table) {
-    $short = str_replace(['node__', 'node_revision__'], '', $table);
-    $column = $short . '_in_album_gallery';
-    if ($schema->tableExists($table) && !$schema->fieldExists($table, $column)) {
-      $schema->addField($table, $column, [
-        'type' => 'int',
-        'size' => 'tiny',
-        'not null' => FALSE,
-        'default' => 1,
-        'description' => 'Whether this media is shown in this album gallery.',
-      ]);
-    }
+  $message = t('Added in_album_gallery column; @count link(s) marked hidden from global flag.', ['@count' => $updated]);
+  if (!empty($repair['messages'])) {
+    $message .= ' ' . implode(' ', $repair['messages']);
   }
+  return $message;
+}
 
-  // Migrate: for each album->media link, copy the media's global flag.
-  $mids_hidden = [];
-  try {
-    $query = \Drupal::entityQuery('media')
-      ->condition('field_media_album_av_in_gallery', 0)
-      ->accessCheck(FALSE);
-    // Only album media bundles have the flag; others are skipped silently.
-    $mids_hidden = array_values($query->execute());
-  }
-  catch (\Throwable $e) {
-    \Drupal::logger('media_album_av')->warning('in_album_gallery migration: could not query hidden media: @msg', ['@msg' => $e->getMessage()]);
-  }
+/**
+ * Repairs installations where update 10305/10306 left an inconsistent schema.
+ *
+ * Environments that already executed the first version of 10306 do not run
+ * it again, so this final update makes sure the field storage, its instance
+ * and its tables are valid regardless of the path taken to get here.
+ */
+function media_album_av_update_10307(): string {
+  $repair = media_album_av_repair_album_media_field();
 
   $updated = 0;
-  if (!empty($mids_hidden)) {
-    $updated = (int) $database->update('node__field_media_album_av_media')
-      ->fields(['field_media_album_av_media_in_album_gallery' => 0])
-      ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
-      ->execute();
-    try {
-      $database->update('node_revision__field_media_album_av_media')
-        ->fields(['field_media_album_av_media_in_album_gallery' => 0])
-        ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
-        ->execute();
-    }
-    catch (\Throwable $e) {
-      // Revision table may not exist in all setups; data table is authoritative.
-    }
+  if ($repair['schema_repaired']) {
+    // Only migrate when the schema had to be repaired. Running the migration
+    // again on a healthy site would override later per-album choices.
+    $updated = media_album_av_migrate_album_gallery_flag();
   }
 
-  return t('Added in_album_gallery column; @count link(s) marked hidden from global flag.', ['@count' => $updated]);
+  $message = $repair['schema_repaired']
+    ? t('Repaired the album media field; @count link(s) marked hidden.', ['@count' => $updated])
+    : t('Album media field schema is already up to date.');
+
+  if (!empty($repair['messages'])) {
+    $message .= ' ' . implode(' ', $repair['messages']);
+  }
+  return $message;
 }

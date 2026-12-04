@@ -651,20 +651,24 @@ function media_album_av_repair_album_media_field(): array {
     $repaired = TRUE;
   }
 
-  // 7. Ensure the form display uses the new widget.
+  // 7. Ensure the form display uses the media browser widget (no access
+  //    fields: rights are managed from the dashboard / light table).
   $form_display = EntityFormDisplay::load("$entity_type.$bundle.default");
   if ($form_display) {
     $component = $form_display->getComponent($field_name);
-    if (!$component || ($component['type'] ?? '') !== 'media_album_media_reference_widget') {
+    if (!$component || ($component['type'] ?? '') !== 'media_album_media_browser') {
       $form_display->setComponent($field_name, [
-        'type' => 'media_album_media_reference_widget',
+        'type' => 'media_album_media_browser',
         'weight' => $component['weight'] ?? 8,
         'region' => $component['region'] ?? 'content',
-        'settings' => $component['settings'] ?? [
-          'match_operator' => 'CONTAINS',
-          'size' => 60,
-          'placeholder' => '',
-          'match_limit' => 10,
+        'settings' => [
+          'entity_browser' => 'media_directories_modal',
+          'field_widget_display' => 'rendered_entity',
+          'field_widget_edit' => TRUE,
+          'field_widget_remove' => TRUE,
+          'field_widget_replace' => FALSE,
+          'open' => FALSE,
+          'selection_mode' => 'selection_append',
         ],
         'third_party_settings' => $component['third_party_settings'] ?? [],
       ])->save();
@@ -879,4 +883,37 @@ function media_album_av_update_10308(): string {
   }
 
   return implode(' ', $messages);
+}
+
+/**
+ * Switch the album media field back to a plain media browser widget.
+ *
+ * The media_album_media_reference_widget exposed the per-link access
+ * columns (allowed_roles / allowed_users / in_album_gallery) as taxonomy
+ * fields on the node form, which wiped the media list on save. Rights are
+ * managed from the dashboard (light table), so the node form only needs
+ * the media browser. Existing per-link rights are preserved by the new
+ * widget on save.
+ */
+function media_album_av_update_10309(): string {
+  $form_display = EntityFormDisplay::load('node.media_album_av.default');
+  if (!$form_display) {
+    return t('Form display node.media_album_av.default not found; nothing to do.');
+  }
+  $form_display->setComponent('field_media_album_av_media', [
+    'type' => 'media_album_media_browser',
+    'weight' => 8,
+    'region' => 'content',
+    'settings' => [
+      'entity_browser' => 'media_directories_modal',
+      'field_widget_display' => 'rendered_entity',
+      'field_widget_edit' => TRUE,
+      'field_widget_remove' => TRUE,
+      'field_widget_replace' => FALSE,
+      'open' => FALSE,
+      'selection_mode' => 'selection_append',
+    ],
+    'third_party_settings' => [],
+  ])->save();
+  return t('Switched field_media_album_av_media back to the media browser widget (access fields removed from the node form).');
 }

@@ -1,0 +1,4 @@
+administer grouping hierarchy:
+  title: 'Administrer la hiérarchie de groupement (grouping_hierarchy_ui)'
+  description: 'Accéder au tableau de bord et à la modale d''ordonnancement des niveaux et des termes.'
+  restrict access: true

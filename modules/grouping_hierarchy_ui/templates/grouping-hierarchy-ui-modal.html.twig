@@ -1,0 +1,90 @@
+{#
+  Template de la modale d'ordonnancement.
+  Variables (source unique : TaxonomyHierarchyProvider) :
+  - hierarchy.max_levels: int
+  - hierarchy.album_id: int (0 = modale globale)
+  - hierarchy.levels: array of { level, field_id, prefixed_field, vocabularies, label, terms[] }
+    terms[]: { id, label, vid, weight }
+  - hierarchy.pool: array of { field_id, prefixed_field, label, source, vocabularies, terms[] }
+    TOUTES les taxonomies du réservoir sont transmises AVEC leurs termes :
+    le JS affiche le nom seul dans le réservoir, et taxo + termes dans le tri.
+  - hierarchy.taxonomies: référentiel complet (toutes taxos + termes + in_levels)
+#}
+<div class="ghui-modal" id="ghui-modal-root" data-ghui-album="{{ hierarchy.album_id|default(0) }}">
+  <div class="ghui-modal__intro">
+    <p>{{ 'Réorganisez les niveaux (glisser les cartes) puis, pour chaque niveau, réorganisez ses termes (glisser les lignes). Glissez une taxonomie du réservoir vers les niveaux pour l’ajouter, ou retirez une carte vers le réservoir pour la supprimer. Cliquez sur « Enregistrer » pour sauvegarder.'|t }}</p>
+  </div>
+
+  <div class="ghui-modal__toolbar">
+    <button type="button" class="button button--primary" id="ghui-save">{{ 'Enregistrer'|t }}</button>
+    <button type="button" class="button" id="ghui-reset">{{ 'Réinitialiser l\'affichage'|t }}</button>
+    <span class="ghui-modal__status" id="ghui-status" aria-live="polite"></span>
+  </div>
+
+  <div class="ghui-modal__columns">
+    <div class="ghui-modal__main">
+      <h3 class="ghui-modal__subtitle">{{ 'Niveaux de la hiérarchie'|t }}</h3>
+      <div class="ghui-levels" id="ghui-levels" data-ghui-levels>
+        {% for level in hierarchy.levels %}
+          <section class="ghui-level" data-ghui-level="{{ level.level }}" data-ghui-field="{{ level.field_id }}" data-ghui-prefixed="{{ level.prefixed_field|default(level.field_id) }}">
+            <header class="ghui-level__header">
+              <span class="ghui-level__handle" title="{{ 'Glisser pour réordonner les niveaux'|t }}" aria-hidden="true">⠿</span>
+              <button type="button" class="ghui-level__toggle" data-ghui-toggle title="{{ 'Replier / déplier les termes'|t }}" aria-label="{{ 'Replier / déplier les termes'|t }}" aria-expanded="true">▾</button>
+              <h3 class="ghui-level__title">
+                <span class="ghui-level__badge">Level {{ level.level }}</span>
+                <span class="ghui-level__label">{{ level.label }}</span>
+              </h3>
+              <span class="ghui-level__meta">{{ level.field_id }}</span>
+              <span class="ghui-level__count">{{ level.terms|length }} {{ 'terme(s)'|t }}</span>
+              <button type="button" class="ghui-level__remove" data-ghui-remove title="{{ 'Retirer ce niveau'|t }}" aria-label="{{ 'Retirer ce niveau'|t }}">×</button>
+            </header>
+
+            <ul class="ghui-terms" data-ghui-terms data-ghui-field="{{ level.field_id }}">
+              {% for term in level.terms %}
+                <li class="ghui-term" data-ghui-term-id="{{ term.id }}" data-ghui-vid="{{ term.vid }}">
+                  <span class="ghui-term__handle" aria-hidden="true">⠿</span>
+                  <span class="ghui-term__label">{{ term.label }}</span>
+                  <span class="ghui-term__badge">{{ term.vid }}</span>
+                </li>
+              {% else %}
+                <li class="ghui-term ghui-term--empty">{{ 'Aucun terme pour ce niveau.'|t }}</li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endfor %}
+      </div>
+      {% if hierarchy.levels is empty %}
+        <p class="ghui-modal__empty">{{ 'Aucun niveau. Glissez une taxonomie depuis le réservoir pour commencer.'|t }}</p>
+      {% endif %}
+    </div>
+
+    <aside class="ghui-modal__side">
+      <h3 class="ghui-modal__subtitle">{{ 'Réservoir de taxonomies'|t }}</h3>
+      <p class="ghui-modal__hint">{{ 'Glissez vers les niveaux pour ajouter. Les cartes retirées reviennent ici (nom seul, sans les termes).'|t }}</p>
+      <div class="ghui-pool" id="ghui-pool" data-ghui-pool>
+        {% for item in hierarchy.pool|default([]) %}
+          {# Réservoir : nom seul. Les termes sont embarqués en JSON (data-ghui-terms-json)
+             pour un affichage immédiat quand la carte rejoint les niveaux. #}
+          <section class="ghui-level ghui-level--pool" data-ghui-field="{{ item.field_id }}" data-ghui-prefixed="{{ item.prefixed_field|default(item.field_id) }}" data-ghui-terms-json="{{ (item.terms|default([]))|json_encode|e('html_attr') }}">
+            <header class="ghui-level__header">
+              <span class="ghui-level__handle" title="{{ 'Glisser vers les niveaux pour ajouter'|t }}" aria-hidden="true">⠿</span>
+              <h3 class="ghui-level__title">
+                <span class="ghui-level__label">{{ item.label }}</span>
+              </h3>
+              <span class="ghui-level__meta">{{ item.field_id }}</span>
+            </header>
+          </section>
+        {% else %}
+          <p class="ghui-modal__empty">{{ 'Toutes les taxonomies sont utilisées comme niveaux.'|t }}</p>
+        {% endfor %}
+      </div>
+    </aside>
+  </div>
+
+  {# Données initiales sérialisées pour le JS : TOUT (taxos + termes + ordre).
+     Le JS affiche ce qui est nécessaire : nom seul dans le réservoir,
+     taxo + termes dans le tri. #}
+  <script type="application/json" id="ghui-initial-data" data-ghui-initial>
+    {{ {'levels': hierarchy.levels|map(l => {'level': l.level, 'field_id': l.field_id, 'prefixed': l.prefixed_field|default(l.field_id), 'terms': l.terms|map(t => t.id)}), 'pool': hierarchy.pool|default([])|map(p => {'field_id': p.field_id, 'prefixed': p.prefixed|default(p.prefixed_field|default(p.field_id))}), 'taxonomies': hierarchy.taxonomies|default([])}|json_encode|raw }}
+  </script>
+</div>

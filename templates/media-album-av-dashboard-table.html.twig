@@ -15,6 +15,7 @@
  *   - edit_url: Light-table editor URL
  *   - view_url: Fancybox frontend URL
  *   - delete_url: Delete album form URL
+ *   - hierarchy_url: Per-album hierarchy modal URL
  *   - edit_text: Translated text for edit action
  *   - view_text: Translated text for view action
  */
@@ -50,6 +51,18 @@
               <a href="{{ album.view_url }}" class="action-btn action-btn--view" title="{{ 'Voir (Frontend)'|t }}">
                 <span class="action-icon" data-icon="eye"></span>
                 <span class="action-text">{{ 'Voir'|t }}</span>
+              </a>
+            {% endif %}
+            {% if album.hierarchy_url %}
+              <a href="{{ album.hierarchy_url }}" class="action-btn action-btn--hierarchy use-ajax" data-dialog-type="modal" data-dialog-options="{{ {'title': 'Hiérarchie de l\u2019album'|t, 'width': '90%', 'height': '85%', 'drupalAutoButtons': false}|json_encode }}" title="{{ 'Ordonner la hiérarchie (niveaux et termes)'|t }}">
+                <span class="action-icon" data-icon="hierarchy"></span>
+                <span class="action-text">{{ 'Hiérarchie'|t }}</span>
+              </a>
+            {% endif %}
+            {% if album.videos_url %}
+              <a href="{{ album.videos_url }}" class="action-btn action-btn--video" title="{{ 'Contrôler les vidéos de cet album'|t }}">
+                <span class="action-icon" data-icon="video"></span>
+                <span class="action-text">{{ 'Vidéos'|t }}</span>
               </a>
             {% endif %}
             {% if album.delete_url %}

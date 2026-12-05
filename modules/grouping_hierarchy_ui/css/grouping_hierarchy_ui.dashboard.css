@@ -1,0 +1,12 @@
+/* Tableau de bord - Grouping Hierarchy UI */
+
+.grouping-dashboard-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0 16px;
+}
+
+.grouping-dashboard-actions .button {
+  margin: 0;
+}

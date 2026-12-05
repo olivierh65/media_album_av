@@ -1,0 +1,325 @@
+/* Modal d'ordonnancement - Grouping Hierarchy UI */
+
+#ghui-modal-root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: #1c1c1c;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 4px;
+}
+
+.ghui-modal__intro p {
+  margin: 0 0 8px;
+  color: #555;
+  font-size: 13px;
+}
+
+.ghui-modal__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e5e5e5;
+  padding-bottom: 10px;
+}
+
+.ghui-modal__status {
+  font-size: 13px;
+  color: #2a6a2a;
+  margin-left: auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ghui-modal__status--error {
+  color: #b32020;
+}
+
+.ghui-modal__empty {
+  color: #777;
+  font-style: italic;
+  padding: 16px 4px;
+}
+
+/* Conteneur des niveaux */
+.ghui-levels {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ghui-level {
+  border: 1px solid #d6d6d6;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.ghui-level__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f7f9fc;
+  border-bottom: 1px solid #e5e5e5;
+  border-radius: 8px 8px 0 0;
+  cursor: grab;
+}
+
+.ghui-level__header:active {
+  cursor: grabbing;
+}
+
+.ghui-level__handle {
+  color: #999;
+  font-size: 18px;
+  line-height: 1;
+  user-select: none;
+}
+
+.ghui-level__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ghui-level__badge {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #0066cc;
+  color: #fff;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ghui-level__label {
+  color: #222;
+}
+
+.ghui-level__meta {
+  color: #888;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.ghui-level__count {
+  margin-left: auto;
+  color: #666;
+  font-size: 12px;
+}
+
+/* Liste des termes */
+.ghui-terms {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ghui-term {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid #e3e6ea;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  cursor: grab;
+}
+
+.ghui-term:active {
+  cursor: grabbing;
+}
+
+.ghui-term--empty {
+  cursor: default;
+  color: #aaa;
+  font-style: italic;
+  border-style: dashed;
+  background: #fafafa;
+}
+
+.ghui-term__handle {
+  color: #bbb;
+  font-size: 15px;
+  user-select: none;
+}
+
+.ghui-term__label {
+  flex: 1;
+  color: #222;
+  word-break: break-word;
+}
+
+.ghui-term__badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: #eef1f4;
+  color: #555;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* États Sortable */
+.ghui-ghost {
+  opacity: 0.45;
+  border-style: dashed !important;
+  background: #f0f7ff !important;
+}
+
+.ghui-chosen {
+  box-shadow: 0 0 0 2px #0066cc33;
+}
+
+/* Disposition 2 colonnes 50/50 : tri + réservoir, même largeur */
+.ghui-modal__columns {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.ghui-modal__main {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+
+.ghui-modal__side {
+  flex: 1 1 50%;
+  min-width: 0;
+  border: 1px dashed #c5c5c5;
+  border-radius: 8px;
+  background: #fafbfc;
+  padding: 10px 12px;
+}
+
+.ghui-modal__subtitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #555;
+}
+
+.ghui-modal__hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #777;
+}
+
+.ghui-pool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 60px;
+}
+
+.ghui-pool .ghui-level {
+  opacity: 0.92;
+}
+
+.ghui-level--pool .ghui-level__header {
+  background: #f0f0f0;
+}
+
+.ghui-level__remove {
+  margin-left: 4px;
+  border: 1px solid #d6d6d6;
+  background: #fff;
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 14px;
+  color: #888;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ghui-level__remove:hover {
+  color: #b32020;
+  border-color: #b32020;
+}
+
+/* Bouton replier / déplier */
+.ghui-level__toggle {
+  border: 1px solid #d6d6d6;
+  background: #fff;
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 12px;
+  color: #555;
+  cursor: pointer;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.ghui-level__toggle:hover {
+  border-color: #0066cc;
+  color: #0066cc;
+}
+
+/* Niveau replié : liste des termes masquée */
+.ghui-level--collapsed .ghui-terms {
+  display: none;
+}
+
+.ghui-level--collapsed .ghui-level__header {
+  border-bottom: none;
+  border-radius: 8px;
+}
+
+/* Responsive: modale étroite — colonnes empilées, tri en premier */
+@media (max-width: 640px) {
+  .ghui-modal__columns {
+    flex-direction: column;
+  }
+  .ghui-modal__main {
+    flex: 1 1 auto;
+    width: 100%;
+    order: 1;
+  }
+  .ghui-modal__side {
+    flex: 1 1 auto;
+    width: 100%;
+    order: 2;
+  }
+  /* Zone "tri" réduite : cartes compactes, termes repliables */
+  .ghui-modal__main .ghui-level__header {
+    padding: 7px 9px;
+    gap: 7px;
+  }
+  .ghui-modal__main .ghui-level__title {
+    font-size: 13px;
+  }
+  .ghui-modal__main .ghui-terms {
+    padding: 4px 6px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .ghui-modal__main .ghui-term {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .ghui-level__meta,
+  .ghui-level__count {
+    display: none;
+  }
+  .ghui-modal__status {
+    margin-left: 0;
+    width: 100%;
+  }
+}

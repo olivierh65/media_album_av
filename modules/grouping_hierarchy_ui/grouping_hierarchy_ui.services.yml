@@ -1,0 +1,56 @@
+services:
+  logger.channel.grouping_hierarchy_ui:
+    parent: logger.channel_base
+    arguments: ['grouping_hierarchy_ui']
+
+  grouping_hierarchy_ui.hierarchy_manager:
+    class: Drupal\grouping_hierarchy_ui\Service\HierarchyManager
+    arguments:
+      - '@config.factory'
+      - '@state'
+      - '@entity_type.manager'
+      - '@logger.channel.grouping_hierarchy_ui'
+    public: true
+
+  grouping_hierarchy_ui.taxonomy_provider:
+    class: Drupal\grouping_hierarchy_ui\Service\TaxonomyHierarchyProvider
+    arguments:
+      - '@config.factory'
+      - '@entity_type.manager'
+      - '@entity_field.manager'
+      - '@media_album_av_common.grouping_fields'
+      - '@grouping_hierarchy_ui.hierarchy_manager'
+    public: true
+    deprecated: 'The "%service_id%" service is deprecated. Use "media_album_av_common.taxonomy_hierarchy_provider" instead.'
+
+  grouping_hierarchy_ui.taxonomy_saver:
+    class: Drupal\grouping_hierarchy_ui\Service\TaxonomyHierarchySaver
+    arguments:
+      - '@grouping_hierarchy_ui.taxonomy_provider'
+      - '@grouping_hierarchy_ui.hierarchy_manager'
+    public: true
+    deprecated: 'The "%service_id%" service is deprecated. Use "media_album_av_common.taxonomy_hierarchy_saver" instead.'
+
+  grouping_hierarchy_ui.modal_helper:
+    class: Drupal\grouping_hierarchy_ui\Service\ModalHelper
+    arguments:
+      - '@config.factory'
+      - '@grouping_hierarchy_ui.hierarchy_manager'
+      - '@entity_type.manager'
+      - '@grouping_hierarchy_ui.taxonomy_provider'
+      - '@media_album_av_common.taxonomy_hierarchy_provider'
+    public: true
+
+  grouping_hierarchy_ui.album_hierarchy:
+    class: Drupal\grouping_hierarchy_ui\Service\AlbumHierarchyService
+    arguments:
+      - '@config.factory'
+      - '@entity_type.manager'
+      - '@grouping_hierarchy_ui.hierarchy_manager'
+      - '@entity_field.manager'
+      - '@media_album_av_common.grouping_fields'
+      - '@media_album_av_common.taxonomy_hierarchy_provider'
+      - '@media_album_av_common.taxonomy_hierarchy_saver'
+      - '@grouping_hierarchy_ui.taxonomy_provider'
+      - '@grouping_hierarchy_ui.taxonomy_saver'
+    public: true

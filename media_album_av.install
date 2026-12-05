@@ -917,3 +917,32 @@ function media_album_av_update_10309(): string {
   ])->save();
   return t('Switched field_media_album_av_media back to the media browser widget (access fields removed from the node form).');
 }
+
+/**
+ * Définit les niveaux de log par défaut (warning) pour les 3 canaux.
+ *
+ * Le config/install ne s'applique qu'aux installations fraîches : sur les
+ * environnements existants, log_levels est absent et AlbumLogger retombe
+ * sur "debug" (logs READRANGE/PROXY très verbeux). On pose "warning" sans
+ * écraser un choix explicite déjà enregistré.
+ */
+function media_album_av_update_10310(): string {
+  $config = \Drupal::configFactory()->getEditable('media_album_av.settings');
+  $levels = $config->get('log_levels') ?? [];
+  if (!is_array($levels)) {
+    $levels = [];
+  }
+  $allowed = ['debug', 'info', 'notice', 'warning', 'error', 'none'];
+  $touched = [];
+  foreach (['media_album_av', 'media_album_av_common', 'media_album_s3'] as $channel) {
+    if (!isset($levels[$channel]) || !in_array($levels[$channel], $allowed, TRUE)) {
+      $levels[$channel] = 'warning';
+      $touched[] = $channel;
+    }
+  }
+  $config->set('log_levels', $levels)->save();
+  if ($touched) {
+    return t('Default log levels set to warning for: @channels.', ['@channels' => implode(', ', $touched)]);
+  }
+  return t('Log levels already configured; nothing to do.');
+}

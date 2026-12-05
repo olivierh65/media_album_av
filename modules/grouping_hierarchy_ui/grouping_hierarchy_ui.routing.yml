@@ -1,0 +1,69 @@
+grouping_hierarchy_ui.dashboard:
+  path: '/admin/config/grouping-hierarchy-ui/dashboard'
+  defaults:
+    _controller: '\Drupal\grouping_hierarchy_ui\Controller\DashboardController::overview'
+    _title: 'Grouping Hierarchy - Tableau de bord'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+  options:
+    _admin_route: true
+
+grouping_hierarchy_ui.modal:
+  path: '/admin/config/grouping-hierarchy-ui/modal'
+  defaults:
+    _controller: '\Drupal\grouping_hierarchy_ui\Controller\ModalController::openModal'
+    _title: 'Ordonner les niveaux et les termes'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+  options:
+    _admin_route: true
+
+grouping_hierarchy_ui.save:
+  path: '/admin/config/grouping-hierarchy-ui/save'
+  defaults:
+    _controller: '\Drupal\grouping_hierarchy_ui\Controller\ModalController::saveOrders'
+    _title: 'Enregistrer l''ordre'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+    _method: POST
+  options:
+    _admin_route: true
+
+grouping_hierarchy_ui.settings:
+  path: '/admin/config/grouping-hierarchy-ui/settings'
+  defaults:
+    _form: '\Drupal\grouping_hierarchy_ui\Form\SettingsForm'
+    _title: 'Grouping Hierarchy UI - Paramètres'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+  options:
+    _admin_route: true
+
+grouping_hierarchy_ui.album_modal:
+  path: '/admin/album/{node}/hierarchie'
+  defaults:
+    _controller: '\Drupal\grouping_hierarchy_ui\Controller\AlbumHierarchyController::openModal'
+    _title: 'Ordonner la hiérarchie de l''album'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+    node: \d+
+  options:
+    _admin_route: true
+    parameters:
+      node:
+        type: entity:node
+
+grouping_hierarchy_ui.album_save:
+  path: '/admin/album/{node}/hierarchie/save'
+  defaults:
+    _controller: '\Drupal\grouping_hierarchy_ui\Controller\AlbumHierarchyController::saveOrders'
+    _title: 'Enregistrer la hiérarchie de l''album'
+  requirements:
+    _permission: 'administer grouping hierarchy'
+    _method: POST
+    node: \d+
+  options:
+    _admin_route: true
+    parameters:
+      node:
+        type: entity:node

@@ -78,3 +78,6 @@ dashboard:
   dependencies:
     - core/drupal
     - core/drupalSettings
+    - core/drupal.ajax
+    - core/drupal.dialog.ajax
+    - core/jquery.ui.dialog

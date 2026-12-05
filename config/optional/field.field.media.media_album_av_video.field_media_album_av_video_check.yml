@@ -1,0 +1,25 @@
+uuid: null
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.media.field_media_album_av_video_check
+    - media.type.media_album_av_video
+  module:
+    - media
+id: media.media_album_av_video.field_media_album_av_video_check
+field_name: field_media_album_av_video_check
+entity_type: media
+bundle: media_album_av_video
+label: 'Video check'
+description: 'Diagnostic vidéo passé (faststart / lisibilité navigateur vérifiés).'
+required: false
+translatable: false
+default_value:
+  -
+    value: 0
+default_value_callback: ''
+settings:
+  on_label: 'Vérifié'
+  off_label: 'À vérifier'
+field_type: boolean

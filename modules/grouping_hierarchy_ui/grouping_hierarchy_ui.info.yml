@@ -1,0 +1,10 @@
+name: 'Grouping Hierarchy UI'
+type: module
+description: 'Interface ergonomique (modale + drag & drop Sortable.js) pour ordonner les niveaux de taxonomies et les termes de chaque niveau.'
+package: Taxonomy
+core_version_requirement: ^10
+configure: grouping_hierarchy_ui.settings
+dependencies:
+  - drupal:taxonomy
+  - drupal:system
+  - media_album_av_common:media_album_av_common

@@ -1,0 +1,7 @@
+grouping_hierarchy_ui.open_modal:
+  route_name: grouping_hierarchy_ui.modal
+  title: 'Ordonner les niveaux et les termes'
+  appears_on:
+    - grouping_hierarchy_ui.dashboard
+    - grouping_hierarchy_ui.settings
+  weight: 0

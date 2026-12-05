@@ -1,0 +1,28 @@
+grouping_hierarchy_ui.settings:
+  type: config_object
+  label: 'Grouping Hierarchy UI settings'
+  mapping:
+    max_levels:
+      type: integer
+      label: 'Nombre maximum de niveaux supportés'
+    level_fields:
+      type: sequence
+      label: 'Mapping niveau -> champ de taxonomie'
+      orderby: level
+      sequence:
+        type: mapping
+        mapping:
+          level:
+            type: integer
+            label: 'Niveau (1..N)'
+          field_id:
+            type: string
+            label: 'Identifiant de champ (ex: field_media_album_av_event)'
+          vocabularies:
+            type: sequence
+            label: 'Vocabulaires de taxonomie associés au niveau'
+            sequence:
+              type: string
+    dashboard_route_preferred:
+      type: string
+      label: 'Route préférée pour le bouton d''ouverture (info only)'

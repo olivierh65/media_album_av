@@ -1,0 +1,19 @@
+uuid: null
+langcode: en
+status: true
+dependencies:
+  module:
+    - media
+    - options
+id: media.field_media_album_av_video_check
+field_name: field_media_album_av_video_check
+entity_type: media
+type: boolean
+settings: {  }
+module: options
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

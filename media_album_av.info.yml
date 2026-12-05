@@ -18,3 +18,8 @@ dependencies:
   - drupal:text
   - filefield_paths
   - media_album_av_common
+  - media_thumbnails_video:media_thumbnails_video
+# Outils système requis pour le diagnostic/correction vidéo :
+# ffmpeg + ffprobe (paquet ffmpeg). Le module fonctionne sans eux
+# (diagnostic désactivé), mais le remux faststart et le ré-encodage
+# H.264/AAC les exigent.

@@ -63,6 +63,13 @@ media_album_av.check_albums:
     _title: 'Media Album AV – Check References'
   requirements:
     _permission: 'media_album_av.administer_settings'
+media_album_av.videos:
+  path: '/admin/content/media-album-av/videos'
+  defaults:
+    _form: '\Drupal\media_album_av\Form\MediaAlbumAvVideoForm'
+    _title: 'Media Album AV – Vidéos'
+  requirements:
+    _permission: 'media_album_av.administer_settings'
 media_album_av.migrate_storage:
   path: '/admin/content/media-album-av/migrate'
   defaults:

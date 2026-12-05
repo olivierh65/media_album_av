@@ -295,6 +295,74 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       '#max' => 8760,
       '#required' => TRUE,
     ];
+
+    // ==========================================
+    // 1d. VIDEO (encodeur + diagnostic)
+    // ==========================================
+    $form['video'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Video'),
+      '#group' => 'tabs',
+      '#open' => FALSE,
+    ];
+
+    $form['video']['description'] = [
+      '#type' => 'markup',
+      '#markup' => '<p>' . $this->t('Encoder used to re-encode non browser-readable videos (H.264/AAC faststart). Availability depends on the ffmpeg build of each environment.') . '</p>',
+    ];
+
+    $form['video']['video_encoder'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Video encoder'),
+      '#description' => $this->t('libx264: best quality (needs full ffmpeg build). libopenh264: open-source H.264, slightly larger files. mpeg4: universal fallback. auto: best available.'),
+      '#options' => [
+        'auto' => $this->t('Auto (best available)'),
+        'libx264' => 'libx264 (H.264, best quality)',
+        'libopenh264' => 'libopenh264 (H.264, open-source)',
+        'mpeg4' => 'mpeg4 (universal fallback)',
+      ],
+      '#default_value' => $config->get('video_encoder') ?? 'auto',
+      '#required' => TRUE,
+    ];
+
+    // ==========================================
+    // 1e. LOGS (niveau par module)
+    // ==========================================
+    $form['logs'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Logs'),
+      '#group' => 'tabs',
+      '#open' => FALSE,
+    ];
+
+    $form['logs']['description'] = [
+      '#type' => 'markup',
+      '#markup' => '<p>' . $this->t('Minimum log level per module channel. Messages below the threshold are dropped before watchdog. "Debug" logs every READRANGE/proxy call — useful for diagnosis, noisy in production.') . '</p>',
+    ];
+
+    $log_levels = $config->get('log_levels') ?? [];
+    $level_options = [
+      'debug' => $this->t('Debug (tout)'),
+      'info' => $this->t('Info et plus'),
+      'notice' => $this->t('Notice et plus'),
+      'warning' => $this->t('Avertissements et erreurs'),
+      'error' => $this->t('Erreurs uniquement'),
+      'none' => $this->t('Aucun log'),
+    ];
+    foreach ([
+      'media_album_av' => $this->t('Media Album AV (formulaires, batch)'),
+      'media_album_av_common' => $this->t('Media Album AV Common (services)'),
+      'media_album_s3' => $this->t('Media Album S3 (proxy, READRANGE)'),
+    ] as $channel => $title) {
+      $form['logs']['log_levels'][$channel] = [
+        '#type' => 'select',
+        '#title' => $title,
+        '#options' => $level_options,
+        '#default_value' => $log_levels[$channel] ?? 'warning',
+        '#required' => TRUE,
+      ];
+    }
+
     // ==========================================
     // 2. CONFIGURATION PAR TYPE DE MÉDIA
     // ==========================================
@@ -562,6 +630,14 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('prefered_media_directory', $values['album']['prefered_media_directory']);
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));
+    $config->set('video_encoder', $values['video']['video_encoder'] ?? 'auto');
+    $allowed_levels = ['debug', 'info', 'notice', 'warning', 'error', 'none'];
+    $log_levels = [];
+    foreach (['media_album_av', 'media_album_av_common', 'media_album_s3'] as $channel) {
+      $level = $values['logs']['log_levels'][$channel] ?? 'warning';
+      $log_levels[$channel] = in_array($level, $allowed_levels, TRUE) ? $level : 'warning';
+    }
+    $config->set('log_levels', $log_levels);
     $config->set('prefered_thumbnail_storage', $values['album']['thumbnail_storage'] ?? 'local');
     $this->applyStorageLocation($values['album']['prefered_storage_location'] ?? 'private');
 

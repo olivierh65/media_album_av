@@ -133,6 +133,8 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         ])->toString(),
         'view_url' => $event_term ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString() : '',
         'delete_url' => Url::fromRoute('media_album_av.delete_album', ['node' => $nid], ['absolute' => TRUE])->toString(),
+        'hierarchy_url' => Url::fromRoute('grouping_hierarchy_ui.album_modal', ['node' => $nid], ['absolute' => TRUE])->toString(),
+        'videos_url' => Url::fromRoute('media_album_av.videos', [], ['absolute' => TRUE, 'query' => ['album' => $nid]])->toString(),
       ];
     }
 
@@ -202,6 +204,12 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'title' => $this->t('Gérer les albums'),
         'description' => $this->t('Manage albums with the light-table editor (drag & drop, bulk actions).'),
         'icon' => 'table',
+      ],
+      'videos' => [
+        'route' => 'media_album_av.videos',
+        'title' => $this->t('Vidéos'),
+        'description' => $this->t('Diagnostiquer et corriger les vidéos (faststart, ré-encodage).'),
+        'icon' => 'video',
       ],
     ];
 

@@ -172,6 +172,8 @@
 .action-icon[data-icon="download"]::before { content: "⬇"; }
 .action-icon[data-icon="eye"]::before { content: "👁"; }
 .action-icon[data-icon="table"]::before { content: "📋"; }
+.action-icon[data-icon="video"]::before { content: "🎬"; }
+.action-icon[data-icon="hierarchy"]::before { content: "🗂"; }
 .action-icon[data-icon="trash"]::before { content: "🗑"; }
 
 /* Album actions in table */

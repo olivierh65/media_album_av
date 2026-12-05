@@ -1,0 +1,11 @@
+max_levels: 5
+level_fields:
+  - level: 1
+    field_id: field_media_album_av_event
+    vocabularies:
+      - event
+  - level: 2
+    field_id: field_media_album_av_author
+    vocabularies:
+      - author
+dashboard_route_preferred: grouping_hierarchy_ui.dashboard

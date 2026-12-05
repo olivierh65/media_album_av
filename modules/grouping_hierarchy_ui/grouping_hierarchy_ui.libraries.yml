@@ -1,0 +1,27 @@
+grouping_hierarchy_ui.dashboard:
+  version: VERSION
+  js:
+    js/grouping_hierarchy_ui.dashboard.js: {}
+  css:
+    theme:
+      css/grouping_hierarchy_ui.dashboard.css: {}
+  dependencies:
+    - media_album_av_common/sortablejs
+    - core/drupal
+    - core/once
+    - core/drupal.ajax
+
+grouping_hierarchy_ui.modal:
+  version: VERSION
+  js:
+    js/grouping_hierarchy_ui.modal.js: {}
+  css:
+    theme:
+      css/grouping_hierarchy_ui.modal.css: {}
+  dependencies:
+    - media_album_av_common/sortablejs
+    - core/drupal
+    - core/once
+    - core/drupal.ajax
+    - core/jquery
+    - core/jquery.ui.dialog

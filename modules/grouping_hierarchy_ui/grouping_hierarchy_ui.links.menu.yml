@@ -1,0 +1,13 @@
+grouping_hierarchy_ui.settings:
+  title: 'Grouping Hierarchy UI'
+  description: 'Configurer les niveaux, les champs et le vocabulaires.'
+  parent: system.admin_config
+  route_name: grouping_hierarchy_ui.settings
+  weight: 100
+
+grouping_hierarchy_ui.dashboard:
+  title: 'Grouping Hierarchy - Tableau de bord'
+  description: 'Ouvrir le tableau de bord d''ordonnancement.'
+  parent: system.admin_config
+  route_name: grouping_hierarchy_ui.dashboard
+  weight: 99

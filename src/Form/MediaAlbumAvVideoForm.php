@@ -274,6 +274,11 @@ class MediaAlbumAvVideoForm extends FormBase {
           }
         }
       }
+      // Fichier sans média (ou flag jamais posé) mais déjà validé par un
+      // rescan : on s'appuie sur l'état persisté par fid.
+      if (!$checked && $this->isVerified((int) $fid)) {
+        $checked = TRUE;
+      }
       // URL de prévisualisation : l'URL stockée en base (file_create_url),
       // qui respecte le scheme réel du fichier (public:// direct,
       // albumav:// via le proxy sécurisé, private:// via file_download).
@@ -293,8 +298,11 @@ class MediaAlbumAvVideoForm extends FormBase {
         'filename' => $file->getFilename(),
         'size_mo' => (int) ($file->getSize() / 1048576),
         'video_codec' => '',
-        'faststart' => FALSE,
-        'browser_readable' => FALSE,
+        // Un fichier "checked" ne l'est que si le rescan a confirmé probe +
+        // lisibilité navigateur + faststart : afficher ces deux colonnes en
+        // vert pour rester cohérent avec le ✅ de la colonne Check.
+        'faststart' => $checked,
+        'browser_readable' => $checked,
         'needs_remux' => !$checked,
         'needs_transcode' => FALSE,
         'checked' => $checked,
@@ -353,6 +361,35 @@ class MediaAlbumAvVideoForm extends FormBase {
     }
     catch (\Throwable) {
       return NULL;
+    }
+  }
+
+  /**
+   * État « vérifié conforme » mémorisé indépendamment du média lié.
+   *
+   * Un fichier peut n'être référencé par aucun média (doublon/orphelin après
+   * un déplacement) : le flag média ne peut alors pas porter son état et le
+   * fichier resterait éternellement « À vérifier », sans possibilité de le
+   * faire sortir de la liste (un remux/transcode sans effet ne pose aucun
+   * flag). On mémorise donc aussi le résultat du rescan par fid.
+   *
+   * Une clé d'état PAR fid est utilisée (pas une map globale) : plusieurs
+   * opérations batch s'exécutent dans la même requête et `State::get()` y
+   * renvoie une valeur en cache, ce qui écraserait une map lue puis réécrite.
+   */
+  protected function isVerified(int $fid): bool {
+    return (bool) \Drupal::state()->get('media_album_av.video_verified.' . $fid, FALSE);
+  }
+
+  /**
+   * Enregistre (ou efface) l'état « vérifié » d'un fid.
+   */
+  protected static function setVerified(int $fid, bool $verified): void {
+    if ($verified) {
+      \Drupal::state()->set('media_album_av.video_verified.' . $fid, TRUE);
+    }
+    else {
+      \Drupal::state()->delete('media_album_av.video_verified.' . $fid);
     }
   }
 
@@ -560,24 +597,36 @@ class MediaAlbumAvVideoForm extends FormBase {
     $probe = $saver->probeVideo($tmp);
     @unlink($tmp);
     $ok = $probe['probe'] && $probe['browser_readable'] && $probe['faststart'];
-    if ($ok) {
-      // Pose le flag "vérifié" sur le média lié.
-      try {
-        $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
-          ->accessCheck(FALSE)
-          ->condition('bundle', 'media_album_av_video')
-          ->condition('field_media_album_av_video', $fid)
-          ->range(0, 1)
-          ->execute();
-        if ($mids) {
-          $saver->markVideoChecked((int) reset($mids));
-        }
+    // Média éventuellement lié (peut être absent : fichier orphelin).
+    $mid = NULL;
+    try {
+      $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('bundle', 'media_album_av_video')
+        ->condition('field_media_album_av_video', $fid)
+        ->range(0, 1)
+        ->execute();
+      if ($mids) {
+        $mid = (int) reset($mids);
       }
-      catch (\Throwable) {
+    }
+    catch (\Throwable) {
+    }
+    if ($ok) {
+      static::setVerified($fid, TRUE);
+      if ($mid !== NULL) {
+        $saver->markVideoChecked($mid);
       }
       $context['results']['ok'][] = $label;
     }
     else {
+      // Le fichier n'est plus conforme : on efface l'état « vérifié » pour
+      // qu'il réapparaisse dans la liste des anomalies et reste corrigeable
+      // (sinon un ancien flag=1 le masquait indéfiniment).
+      static::setVerified($fid, FALSE);
+      if ($mid !== NULL) {
+        $saver->markVideoUnchecked($mid);
+      }
       $context['results']['issues'][] = $label;
     }
     $context['sandbox']['seen'][$fid] = TRUE;
@@ -817,6 +866,22 @@ class MediaAlbumAvVideoForm extends FormBase {
       // à batchUploadOne via un fichier marqueur.
       @file_put_contents($tmp . '.ok', '1');
     }
+    else {
+      // Distinguer un vrai échec d'un no-op légitime :
+      // - transcode : FALSE = échec (ex. décodeur source absent, cf. HEVC) ;
+      // - remux : FALSE peut signifier « moov déjà en tête » (no-op). Échec
+      //   seulement si le faststart est toujours manquant.
+      $failed = $mode === 'transcode'
+        || \Drupal\media_album_av_common\Service\MediaSaver::needsFaststart($tmp);
+      if ($failed) {
+        $context['results']['failed'][] = $label . ($mode === 'transcode'
+          ? ' : ré-encodage échoué (codec source non décodable ou encodeur absent, voir logs)'
+          : ' : remux faststart échoué (voir logs)');
+        // Supprime le temporaire pour que batchUploadOne ne classe pas ce
+        // fichier en « déjà conforme, sans effet ».
+        @unlink($tmp);
+      }
+    }
     $context['finished'] = 1;
   }
 
@@ -847,7 +912,9 @@ class MediaAlbumAvVideoForm extends FormBase {
         $saver = \Drupal::service('media_album_av_common.media_saver');
         $probe = $saver->probeVideo($tmp);
         if ($probe['probe'] && $probe['browser_readable'] && $probe['faststart']) {
-          // Pose le flag "vérifié" sur le média lié.
+          // Fichier corrigé et conforme : mémorise l'état par fid (couvre
+          // aussi les fichiers sans média) puis pose le flag sur le média lié.
+          static::setVerified($fid, TRUE);
           try {
             $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
               ->accessCheck(FALSE)
@@ -865,8 +932,13 @@ class MediaAlbumAvVideoForm extends FormBase {
           }
           catch (\Throwable) {
           }
+          $context['results']['fixed'][] = $label;
         }
-        $context['results']['fixed'][] = $label;
+        else {
+          // Fichier ré-écrit mais toujours non conforme : ne pas le compter
+          // comme corrigé (sinon il resterait en anomalie sans explication).
+          $context['results']['failed'][] = $label . ' : toujours non conforme après traitement';
+        }
       }
       catch (\Throwable $e) {
         $context['results']['failed'][] = $label . ' : ' . $e->getMessage();

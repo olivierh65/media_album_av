@@ -49,9 +49,11 @@
         <div class="dashboard-empty">
           <h3>{{ 'No albums yet'|t }}</h3>
           <p>{{ 'Create your first album to get started.'|t }}</p>
-          <a href="{{ actions.create_album.url }}" class="button button--primary">
-            {{ actions.create_album.title }}
-          </a>
+          {% if actions.create_album is defined %}
+            <a href="{{ actions.create_album.url }}" class="button button--primary">
+              {{ actions.create_album.title }}
+            </a>
+          {% endif %}
         </div>
       {% endif %}
     </div>

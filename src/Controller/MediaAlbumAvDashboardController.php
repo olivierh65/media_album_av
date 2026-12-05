@@ -3,6 +3,7 @@
 namespace Drupal\media_album_av\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -91,6 +92,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
 
     $total_media = 0;
     $album_details = [];
+    $account = $this->currentUser();
 
     foreach ($albums as $nid) {
       $album = $storage->load($nid);
@@ -126,22 +128,15 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'event' => $event,
         'category' => $category,
         'created' => $album->getCreatedTime(),
-        'url' => $album->toUrl('canonical', ['absolute' => TRUE])->toString(),
-        'edit_url' => Url::fromRoute('view.media_album_av_editor.media_album_av_editor', [], [
-          'absolute' => TRUE,
-          'query' => ['album_title_filter' => $nid],
-        ])->toString(),
-        'view_url' => ($event_term && $this->moduleHandler()->moduleExists('media_album_fancybox'))
-          ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString()
-          : '',
-        'delete_url' => Url::fromRoute('media_album_av.delete_album', ['node' => $nid], ['absolute' => TRUE])->toString(),
+        'url' => $this->albumAccessUrl($account, $album->toUrl('canonical', ['absolute' => TRUE])),
+        'edit_url' => $this->albumActionUrl($account, 'view.media_album_av_editor.media_album_av_editor', [], ['album_title_filter' => $nid]),
+        'view_url' => $event_term ? $this->albumActionUrl($account, 'media_album_fancybox.menu_open', ['term_id' => $event_term->id()]) : '',
+        'delete_url' => $this->albumActionUrl($account, 'media_album_av.delete_album', ['node' => $nid]),
         // Le sous-module grouping_hierarchy_ui est optionnel : ne générer
         // l'URL que s'il est activé, sinon RouteNotFoundException. Le template
         // masque le bouton quand l'URL est vide.
-        'hierarchy_url' => $this->moduleHandler()->moduleExists('grouping_hierarchy_ui')
-          ? Url::fromRoute('grouping_hierarchy_ui.album_modal', ['node' => $nid], ['absolute' => TRUE])->toString()
-          : '',
-        'videos_url' => Url::fromRoute('media_album_av.videos', [], ['absolute' => TRUE, 'query' => ['album' => $nid]])->toString(),
+        'hierarchy_url' => $this->moduleHandler()->moduleExists('grouping_hierarchy_ui') ? $this->albumActionUrl($account, 'grouping_hierarchy_ui.album_modal', ['node' => $nid]) : '',
+        'videos_url' => $this->albumActionUrl($account, 'media_album_av.videos', [], ['album' => $nid]),
       ];
     }
 
@@ -205,6 +200,9 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'title' => $this->t('All Albums (Frontend)'),
         'description' => $this->t('View all albums in the public gallery.'),
         'icon' => 'eye',
+        // La galerie elle-même reste publique (le contenu est filtré par fichier),
+        // mais l'entrée de menu n'est affichée qu'aux gestionnaires d'albums.
+        'permission' => 'manage_media_albums',
       ],
       'editor' => [
         'route' => 'view.media_album_av_editor.media_album_av_editor',
@@ -221,10 +219,19 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     ];
 
     $links = [];
+    $account = $this->currentUser();
     foreach ($actions as $key => $action) {
+      // Droits explicites sur l'action (ex. galerie réservée aux gestionnaires).
+      if (!empty($action['permission']) && !$account->hasPermission($action['permission'])) {
+        continue;
+      }
       try {
         $params = $action['route_parameters'] ?? [];
         $url = Url::fromRoute($action['route'], $params);
+        // L'accès à la route lui-même (ex. _permission du routeur) s'applique aussi.
+        if (!$url->access($account)) {
+          continue;
+        }
         $links[$key] = [
           'url' => $url->toString(),
           'title' => $action['title'],
@@ -243,6 +250,30 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     }
 
     return $links;
+  }
+
+  /**
+   * Renvoie l'URL (chaîne) d'un Url objet si l'utilisateur y a accès, '' sinon.
+   */
+  protected function albumAccessUrl(AccountInterface $account, Url $url): string {
+    return $url->access($account) ? $url->toString() : '';
+  }
+
+  /**
+   * Construit l'URL absolue d'une route d'action d'album, ou '' si l'accès
+   * est refusé (évite d'afficher des boutons menant à du 403).
+   */
+  protected function albumActionUrl(AccountInterface $account, string $route, array $route_parameters = [], array $query = []): string {
+    try {
+      $url = Url::fromRoute($route, $route_parameters, ['absolute' => TRUE, 'query' => $query]);
+      if ($url->access($account)) {
+        return $url->toString();
+      }
+    }
+    catch (\Exception) {
+      // Route inexistante : pas de lien.
+    }
+    return '';
   }
 
 }

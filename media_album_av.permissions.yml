@@ -3,6 +3,11 @@ media_album_av.administer_settings:
   description: 'Access the Media Album AV configuration page'
   restrict access: true
 
+media_album_av.access_media_album_dashboard:
+  title: 'Access Media Album AV dashboard'
+  description: 'View the Media Album AV dashboard and the actions exposed there (album editor and gallery links).'
+  restrict access: true
+
 media_album_av.create_album:
   title: 'Create Media Album'
   description: 'Create new Media Album nodes'

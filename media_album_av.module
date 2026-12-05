@@ -986,3 +986,22 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
    }
    return NULL;
  }
+
+/**
+ * Implements hook_menu_local_tasks_alter().
+ *
+ * L'onglet "All Albums (Frontend)" pointe vers une route publique, mais il
+ * doit rester masqué sauf aux gestionnaires d'albums (l'onglet "Gérer les
+ * albums" est déjà protégé par l'accès à sa route de vue).
+ */
+function media_album_av_menu_local_tasks_alter(array &$data, $route_name, \Drupal\Core\Cache\RefinableCacheableDependencyInterface &$cacheability): void {
+  $cacheability->addCacheContexts(['user.permissions']);
+  if (\Drupal::currentUser()->hasPermission('manage_media_albums')) {
+    return;
+  }
+  foreach ($data['tabs'] ?? [] as $level => $tasks) {
+    if (isset($tasks['media_album_av.gallery'])) {
+      $data['tabs'][$level]['media_album_av.gallery']['#access'] = \Drupal\Core\Access\AccessResult::forbidden();
+    }
+  }
+}

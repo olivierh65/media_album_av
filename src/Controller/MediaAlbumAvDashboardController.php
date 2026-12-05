@@ -131,9 +131,16 @@ class MediaAlbumAvDashboardController extends ControllerBase {
           'absolute' => TRUE,
           'query' => ['album_title_filter' => $nid],
         ])->toString(),
-        'view_url' => $event_term ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString() : '',
+        'view_url' => ($event_term && $this->moduleHandler()->moduleExists('media_album_fancybox'))
+          ? Url::fromRoute('media_album_fancybox.menu_open', ['term_id' => $event_term->id()], ['absolute' => TRUE])->toString()
+          : '',
         'delete_url' => Url::fromRoute('media_album_av.delete_album', ['node' => $nid], ['absolute' => TRUE])->toString(),
-        'hierarchy_url' => Url::fromRoute('grouping_hierarchy_ui.album_modal', ['node' => $nid], ['absolute' => TRUE])->toString(),
+        // Le sous-module grouping_hierarchy_ui est optionnel : ne générer
+        // l'URL que s'il est activé, sinon RouteNotFoundException. Le template
+        // masque le bouton quand l'URL est vide.
+        'hierarchy_url' => $this->moduleHandler()->moduleExists('grouping_hierarchy_ui')
+          ? Url::fromRoute('grouping_hierarchy_ui.album_modal', ['node' => $nid], ['absolute' => TRUE])->toString()
+          : '',
         'videos_url' => Url::fromRoute('media_album_av.videos', [], ['absolute' => TRUE, 'query' => ['album' => $nid]])->toString(),
       ];
     }

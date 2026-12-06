@@ -400,12 +400,15 @@ class MediaAlbumAvCheckForm extends FormBase {
       ->setInitMessage($this->t('Starting checks...'))
       ->setProgressMessage($this->t('Processed @current out of @total.'))
       ->setErrorMessage($this->t('An error occurred.'))
-      ->setFinishCallback([$this, 'batchFinished'])
-      ->setRedirect('media_album_av.check_albums');
+      ->setFinishCallback([$this, 'batchFinished']);
     $batch->addOperation([$this, 'collectAlbumsBatch'], [array_keys($selected)]);
     $batch->addOperation([$this, 'checkAlbumsBatch'], [array_keys($selected)]);
     $batch->addOperation([$this, 'finishCheckBatch'], [array_keys($selected)]);
-    batch_set($batch->toArray());
+    $batch_array = $batch->toArray();
+    // Stay on the check form so the report is displayed (default batch
+    // behavior would return to the previous page, e.g. the dashboard).
+    $batch_array['destination'] = \Drupal\Core\Url::fromRoute('media_album_av.check_albums')->toString();
+    batch_set($batch_array);
   }
 
   /**

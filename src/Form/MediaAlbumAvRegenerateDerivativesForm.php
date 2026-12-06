@@ -4,16 +4,14 @@ namespace Drupal\media_album_av\Form;
 
   use Drupal\Core\Batch\BatchBuilder;
   use Drupal\Core\Entity\EntityTypeManagerInterface;
-  use Drupal\Core\File\FileSystemInterface;
   use Drupal\Core\Form\FormBase;
   use Drupal\Core\Form\FormStateInterface;
   use Drupal\image\Entity\ImageStyle;
   use Drupal\image\ImageStyleInterface;
+  use Drupal\media_album_s3\Service\DerivativeGenerator;
   use Drupal\media_album_s3\Service\ThumbnailStorage;
-  use Drupal\Core\Image\ImageFactory;
-  use Drupal\Core\File\FileUrlGeneratorInterface;
+  use Drupal\media_album_s3\Service\VideoThumbnailGenerator;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
-  use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
   use Symfony\Component\DependencyInjection\ContainerInterface;
   use Drupal\Core\Entity\EntityTypeManagerInterface as EntityTypeManagerInterfaceAlias;
@@ -38,32 +36,18 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   protected $thumbnailStorage;
 
   /**
-   * The file system service.
+   * The derivative generator.
    *
-   * @var \Drupal\Core\File\FileSystemInterface
+   * @var \Drupal\media_album_s3\Service\DerivativeGenerator
    */
-  protected $fileSystem;
+  protected $derivativeGenerator;
 
   /**
-   * The image factory.
+   * The video thumbnail generator.
    *
-   * @var \Drupal\Core\Image\ImageFactory
+   * @var \Drupal\media_album_s3\Service\VideoThumbnailGenerator
    */
-  protected $imageFactory;
-
-  /**
-   * The file URL generator.
-   *
-   * @var \Drupal\Core\File\FileUrlGeneratorInterface
-   */
-  protected $fileUrlGenerator;
-
-  /**
-   * The stream wrapper manager.
-   *
-   * @var \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface
-   */
-  protected $streamWrapperManager;
+  protected $videoThumbnailGenerator;
 
   /**
    * Constructs a MediaAlbumAvRegenerateDerivativesForm object.
@@ -71,17 +55,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
     ThumbnailStorage $thumbnail_storage,
-    FileSystemInterface $file_system,
-    ImageFactory $image_factory,
-    FileUrlGeneratorInterface $file_url_generator,
-    StreamWrapperManagerInterface $stream_wrapper_manager,
+    DerivativeGenerator $derivative_generator,
+    VideoThumbnailGenerator $video_thumbnail_generator,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->thumbnailStorage = $thumbnail_storage;
-    $this->fileSystem = $file_system;
-    $this->imageFactory = $image_factory;
-    $this->fileUrlGenerator = $file_url_generator;
-    $this->streamWrapperManager = $stream_wrapper_manager;
+    $this->derivativeGenerator = $derivative_generator;
+    $this->videoThumbnailGenerator = $video_thumbnail_generator;
   }
 
   /**
@@ -91,10 +71,8 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     return new static(
       $container->get('entity_type.manager'),
       $container->get('media_album_s3.thumbnail_storage'),
-      $container->get('file_system'),
-      $container->get('image.factory'),
-      $container->get('file_url_generator'),
-      $container->get('stream_wrapper_manager'),
+      $container->get('media_album_s3.derivative_generator'),
+      $container->get('media_album_s3.video_thumbnail_generator'),
     );
   }
 
@@ -111,9 +89,35 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   public function buildForm(array $form, FormStateInterface $form_state): array {
     $form['#attached']['library'][] = 'core/drupal.ajax';
 
-    $form['intro'] = [
-      '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in all albums. This is useful when you have changed image styles or when derivatives are missing/corrupted.') . '</p>',
-    ];
+    // Remember where the batch was launched from (dashboard in most cases)
+    // so batchFinished() can redirect back there.
+    $destination = \Drupal::request()->query->get('destination');
+    if (is_string($destination) && $destination !== '') {
+      $form_state->set('media_album_av_return_destination', $destination);
+    }
+    elseif ($form_state->get('media_album_av_return_destination') === NULL) {
+      $referer = \Drupal::request()->headers->get('referer');
+      if (is_string($referer) && $referer !== '') {
+        $form_state->set('media_album_av_return_destination', $referer);
+      }
+    }
+
+    // Check for album filter from query parameter.
+    $album_id = \Drupal::request()->query->get('album');
+    if (is_numeric($album_id) && (int) $album_id > 0) {
+      $form_state->set('media_album_av_album_filter', (int) $album_id);
+      $album = \Drupal\node\Entity\Node::load((int) $album_id);
+      $album_title = $album ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
+      $form['intro'] = [
+        '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in the album <strong>@album</strong>. This is useful when you have changed image styles or when derivatives are missing/corrupted.', ['@album' => $album_title]) . '</p>',
+      ];
+    }
+    else {
+      $form_state->set('media_album_av_album_filter', NULL);
+      $form['intro'] = [
+        '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in all albums. This is useful when you have changed image styles or when derivatives are missing/corrupted.') . '</p>',
+      ];
+    }
 
     // Get available image styles.
     $image_styles = ImageStyle::loadMultiple();
@@ -186,18 +190,24 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $style_ids = array_keys($styles);
     }
 
-    // Build batch operations.
-    $operations = [];
-
-    // We'll process in batches. First, get all media files in albums.
-    $operations[] = [$this, 'collectMediaFilesBatch'];
-    foreach ($style_ids as $style_id) {
-      $style = ImageStyle::load($style_id);
-      if ($style) {
-        $operations[] = [$this, 'regenerateStyleDerivativesBatch', [$style_id, $force, $limit]];
-      }
+    // Store album filter in tempstore for batch operations.
+    $album_filter = $form_state->get('media_album_av_album_filter');
+    $tempstore = \Drupal::service('tempstore.private')->get('media_album_av');
+    if ($album_filter) {
+      $tempstore->set('regenerate_album_filter', $album_filter);
     }
-    $operations[] = [$this, 'finishBatch'];
+    else {
+      $tempstore->delete('regenerate_album_filter');
+    }
+
+    // Store the return destination for batchFinished().
+    $return_destination = $form_state->get('media_album_av_return_destination');
+    if (is_string($return_destination) && $return_destination !== '') {
+      $tempstore->set('regenerate_return_destination', $return_destination);
+    }
+    else {
+      $tempstore->delete('regenerate_return_destination');
+    }
 
     $batch = (new BatchBuilder())
       ->setTitle($this->t('Regenerating image derivatives'))
@@ -217,6 +227,11 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       }
     }
 
+    // Video thumbnail regeneration operation.
+    if (!empty($style_ids)) {
+      $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force]);
+    }
+
     // Finish operation.
     $batch->addOperation([$this, 'finishBatch'], []);
 
@@ -233,13 +248,24 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $context['sandbox']['current'] = 0;
       $context['sandbox']['max'] = 0;
       $context['sandbox']['media_files'] = [];
+      $context['sandbox']['video_files'] = [];
     }
+
+    $album_filter = \Drupal::service('tempstore.private')->get('media_album_av')->get('regenerate_album_filter') ?? NULL;
+    // Also check form_state via batch context? The form_state is not available in batch operations.
+    // We'll store the filter in tempstore during submitForm.
+    // For now, fallback to request query (but batch runs on separate requests).
+    // We'll set it in submitForm.
 
     $storage = $this->entityTypeManager->getStorage('node');
     $query = $storage->getQuery()
       ->condition('type', 'media_album_av')
       ->condition('status', 1)
       ->accessCheck(FALSE);
+
+    if ($album_filter) {
+      $query->condition('nid', $album_filter);
+    }
 
     if (!isset($context['sandbox']['albums'])) {
       $nids = $query->execute();
@@ -250,6 +276,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     $limit = 50;
     $albums = array_slice($context['sandbox']['albums'], $context['sandbox']['progress'], $limit);
     $media_files = &$context['sandbox']['media_files'];
+    $video_files = &$context['sandbox']['video_files'];
 
     foreach ($albums as $nid) {
       $album = $this->entityTypeManager->getStorage('node')->load($nid);
@@ -258,18 +285,37 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       if ($album->hasField('field_media_album_av_media') && !$album->get('field_media_album_av_media')->isEmpty()) {
         foreach ($album->get('field_media_album_av_media') as $item) {
           $media = $item->entity;
-          if ($media && $media->hasField('field_media_album_av_photo')) {
-            $photo_item = $media->get('field_media_album_av_photo')->first();
-            if ($photo_item && $photo_item->entity) {
-              $file = $photo_item->entity;
-              $source_uri = $file->getFileUri();
-              if ($source_uri && StreamWrapperManager::getScheme($source_uri) === 'albumav') {
-                $media_files[$file->id()] = [
-                  'fid' => $file->id(),
-                  'uri' => $source_uri,
-                  'filename' => $file->getFilename(),
-                  'album_id' => (int) $nid,
-                ];
+          if ($media) {
+            // Photos
+            if ($media->hasField('field_media_album_av_photo')) {
+              $photo_item = $media->get('field_media_album_av_photo')->first();
+              if ($photo_item && $photo_item->entity) {
+                $file = $photo_item->entity;
+                $source_uri = $file->getFileUri();
+                if ($source_uri && StreamWrapperManager::getScheme($source_uri) === 'albumav') {
+                  $media_files[$file->id()] = [
+                    'fid' => $file->id(),
+                    'uri' => $source_uri,
+                    'filename' => $file->getFilename(),
+                    'album_id' => (int) $nid,
+                  ];
+                }
+              }
+            }
+            // Videos
+            if ($media->hasField('field_media_album_av_video')) {
+              $video_item = $media->get('field_media_album_av_video')->first();
+              if ($video_item && $video_item->entity) {
+                $file = $video_item->entity;
+                $source_uri = $file->getFileUri();
+                if ($source_uri && StreamWrapperManager::getScheme($source_uri) === 'albumav') {
+                  $video_files[$file->id()] = [
+                    'fid' => $file->id(),
+                    'uri' => $source_uri,
+                    'filename' => $file->getFilename(),
+                    'album_id' => (int) $nid,
+                  ];
+                }
               }
             }
           }
@@ -280,12 +326,27 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     $context['sandbox']['progress'] += count($albums);
     $context['sandbox']['current'] = $context['sandbox']['progress'];
 
+    // Periodic progress message.
+    if ($context['sandbox']['progress'] % 100 === 0 || $context['sandbox']['progress'] >= $context['sandbox']['max']) {
+      \Drupal::messenger()->addStatus($this->t('Collected @count media files (@photo photos, @video videos) from @processed of @total albums.', [
+        '@count' => count($media_files) + count($video_files),
+        '@photo' => count($media_files),
+        '@video' => count($video_files),
+        '@processed' => $context['sandbox']['progress'],
+        '@total' => $context['sandbox']['max'],
+      ]));
+    }
+
     if ($context['sandbox']['progress'] >= $context['sandbox']['max']) {
       $context['finished'] = 1;
-      // Transmet la liste aux opérations suivantes via results (le sandbox
-      // est vidé entre chaque opération batch).
+      // Transmet la liste aux opérations suivantes via results.
       $context['results']['media_files'] = array_values($context['sandbox']['media_files']);
-      \Drupal::messenger()->addStatus($this->t('Collected @count media files from albums.', ['@count' => count($context['sandbox']['media_files'])]));
+      $context['results']['video_files'] = array_values($context['sandbox']['video_files']);
+      \Drupal::messenger()->addStatus($this->t('Collection complete: @photo photos, @video videos from @total albums.', [
+        '@photo' => count($media_files),
+        '@video' => count($video_files),
+        '@total' => $context['sandbox']['max'],
+      ]));
     }
     else {
       $context['finished'] = $context['sandbox']['progress'] / $context['sandbox']['max'];
@@ -309,6 +370,8 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $context['sandbox']['processed'] = 0;
       $context['sandbox']['errors'] = 0;
       $context['sandbox']['generated'] = 0;
+      $context['sandbox']['skipped'] = 0;
+      $context['sandbox']['failed_files'] = [];
     }
 
     $style = ImageStyle::load($style_id);
@@ -345,27 +408,27 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
           }
         }
 
-        // Check if derivative exists.
-        if (!file_exists($derivative_uri)) {
-          // Generate derivative.
-          $image = $this->imageFactory->get($source_uri);
-          if ($image->isValid()) {
-            foreach ($style->getEffects() as $effect) {
-              $effect->applyEffect($image);
-            }
-            if ($image->save($derivative_uri)) {
-              $context['sandbox']['generated']++;
-            }
-          }
+        // Generate the derivative through the shared generator. It handles
+        // directory creation, the core path and the S3/ACL fallback.
+        if ($this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)) {
+          $context['sandbox']['generated']++;
         }
         else {
-          $context['sandbox']['generated']++;
+          $context['sandbox']['errors']++;
+          $context['sandbox']['skipped']++;
+          if (count($context['sandbox']['failed_files']) < 20) {
+            $context['sandbox']['failed_files'][] = $media_file['filename'] ?? $source_uri;
+          }
         }
 
         $context['sandbox']['processed']++;
       }
       catch (\Throwable $e) {
         $context['sandbox']['errors']++;
+        $context['sandbox']['skipped']++;
+        if (count($context['sandbox']['failed_files']) < 20) {
+          $context['sandbox']['failed_files'][] = $media_file['filename'] ?? $media_file['uri'] ?? 'unknown';
+        }
         \Drupal::logger('media_album_av')->error('Error regenerating derivative for @style (FID @fid): @message', [
           '@style' => $style_id,
           '@fid' => $media_file['fid'] ?? 'unknown',
@@ -379,8 +442,98 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     if ($context['sandbox']['progress'] >= $total) {
       $context['finished'] = 1;
-      \Drupal::messenger()->addStatus($this->t('Style @style: processed @processed, generated @generated, errors @errors', [
+      $message = $this->t('Style @style: processed @processed, generated @generated, errors @errors', [
         '@style' => $style_id,
+        '@processed' => $context['sandbox']['processed'],
+        '@generated' => $context['sandbox']['generated'],
+        '@errors' => $context['sandbox']['errors'],
+      ]);
+      \Drupal::messenger()->addStatus($message);
+      if (!empty($context['sandbox']['failed_files'])) {
+        \Drupal::messenger()->addWarning($this->t('Style @style: skipped files (possibly corrupted sources): @files', [
+          '@style' => $style_id,
+          '@files' => implode(', ', $context['sandbox']['failed_files']),
+        ]));
+      }
+    }
+    else {
+      $context['finished'] = $context['sandbox']['progress'] / $total;
+    }
+  }
+
+  /**
+   * Batch operation: regenerate video thumbnails.
+   */
+  public function regenerateVideoThumbnailsBatch(bool $force, array &$context): void {
+    $video_files = $context['results']['video_files'] ?? [];
+    // Initialize video-specific sandbox keys (may not exist if sandbox was
+    // populated by previous batch operations).
+    $context['sandbox']['processed'] = $context['sandbox']['processed'] ?? 0;
+    $context['sandbox']['errors'] = $context['sandbox']['errors'] ?? 0;
+    $context['sandbox']['generated'] = $context['sandbox']['generated'] ?? 0;
+    if (empty($context['sandbox']['progress'])) {
+      $context['sandbox']['progress'] = 0;
+      $context['sandbox']['current'] = 0;
+      $context['sandbox']['max'] = count($video_files);
+      $context['sandbox']['force'] = $force;
+    }
+
+    $total = count($video_files);
+    $context['sandbox']['max'] = $total;
+
+    $start = $context['sandbox']['progress'];
+    $end = min($start + 10, $total); // Smaller batch for videos.
+
+    $keys = array_keys($video_files);
+    for ($i = $start; $i < $end; $i++) {
+      $key = $keys[$i];
+      $video_file = $video_files[$key];
+
+      try {
+        $source_uri = $video_file['uri'];
+        $fid = $video_file['fid'];
+        $album_id = $video_file['album_id'] ?? NULL;
+
+        // If force, delete existing thumbnail.
+        if ($force) {
+          $existing_uri = $this->thumbnailStorage->getVideoThumbnailUri($source_uri, $album_id);
+          $file_system = \Drupal::service('file_system');
+          if ($file_system->exists($existing_uri)) {
+            $file_system->delete($existing_uri);
+            // Also delete file entity if exists.
+            $existing_files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $existing_uri]);
+            foreach ($existing_files as $ef) {
+              $ef->delete();
+            }
+          }
+        }
+
+        // Generate thumbnail.
+        $file = $this->videoThumbnailGenerator->generateThumbnail($source_uri, $album_id);
+        if ($file) {
+          $context['sandbox']['generated']++;
+        }
+        else {
+          $context['sandbox']['errors']++;
+        }
+
+        $context['sandbox']['processed']++;
+      }
+      catch (\Throwable $e) {
+        $context['sandbox']['errors']++;
+        \Drupal::logger('media_album_av')->error('Error regenerating video thumbnail for FID @fid: @message', [
+          '@fid' => $video_file['fid'] ?? 'unknown',
+          '@message' => $e->getMessage(),
+        ]);
+      }
+    }
+
+    $context['sandbox']['progress'] = $end;
+    $context['sandbox']['current'] = $context['sandbox']['processed'];
+
+    if ($context['sandbox']['progress'] >= $total) {
+      $context['finished'] = 1;
+      \Drupal::messenger()->addStatus($this->t('Video thumbnails: processed @processed, generated @generated, errors @errors', [
         '@processed' => $context['sandbox']['processed'],
         '@generated' => $context['sandbox']['generated'],
         '@errors' => $context['sandbox']['errors'],
@@ -408,6 +561,20 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
     else {
       \Drupal::messenger()->addError($this->t('Derivative regeneration failed.'));
+    }
+
+    // Redirect back to the page the batch was launched from (dashboard in
+    // most cases). Only internal paths are allowed.
+    try {
+      $destination = \Drupal::service('tempstore.private')->get('media_album_av')->get('regenerate_return_destination');
+      \Drupal::service('tempstore.private')->get('media_album_av')->delete('regenerate_return_destination');
+      if (is_string($destination) && $destination !== '' && str_starts_with($destination, '/')) {
+        $response = new \Symfony\Component\HttpFoundation\RedirectResponse($destination);
+        $response->send();
+      }
+    }
+    catch (\Throwable $e) {
+      // Stay on the default batch redirect when the destination is invalid.
     }
   }
 

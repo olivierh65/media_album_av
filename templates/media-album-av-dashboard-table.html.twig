@@ -59,13 +59,19 @@
                 <span class="action-text">{{ 'Hiérarchie'|t }}</span>
               </a>
             {% endif %}
-            {% if album.videos_url %}
-              <a href="{{ album.videos_url }}" class="action-btn action-btn--video" title="{{ 'Contrôler les vidéos de cet album'|t }}">
-                <span class="action-icon" data-icon="video"></span>
-                <span class="action-text">{{ 'Vidéos'|t }}</span>
-              </a>
-            {% endif %}
-            {% if album.delete_url %}
+             {% if album.videos_url %}
+               <a href="{{ album.videos_url }}" class="action-btn action-btn--video" title="{{ 'Contrôler les vidéos de cet album'|t }}">
+                 <span class="action-icon" data-icon="video"></span>
+                 <span class="action-text">{{ 'Vidéos'|t }}</span>
+               </a>
+             {% endif %}
+             {% if album.regenerate_derivatives_url %}
+               <a href="{{ album.regenerate_derivatives_url }}" class="action-btn action-btn--regen" title="{{ 'Régénérer les dérivées de cet album'|t }}">
+                 <span class="action-icon" data-icon="refresh"></span>
+                 <span class="action-text">{{ 'Régénérer'|t }}</span>
+               </a>
+             {% endif %}
+             {% if album.delete_url %}
               <a href="{{ album.delete_url }}" class="action-btn action-btn--delete" title="{{ 'Supprimer l\'album'|t }}">
                 <span class="action-icon" data-icon="trash"></span>
                 <span class="action-text">{{ 'Supprimer'|t }}</span>

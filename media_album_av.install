@@ -958,8 +958,7 @@ function media_album_av_update_10310(): string {
  * though the database columns are correct. Updating the field storage
  * definition repopulates the missing schema data.
  */
-function media_album_av_update_10311(): string {
-  $entity_type = 'node';
+function media_album_av_update_10311(): string {  $entity_type = 'node';
   $field_name = 'field_media_album_av_media';
   $schema_key = "$entity_type.field_schema_data.$field_name";
 
@@ -984,4 +983,134 @@ function media_album_av_update_10311(): string {
   }
 
   return t('Restored the installed schema data for @field.', ['@field' => $field_name]);
+}
+
+/**
+ * Creates dedicated image style fields on albums and migrates JSON values.
+ *
+ * Replaces the image_style / thumbnail_style keys previously stored inside
+ * field_media_album_av_grouping JSON with two real list_string fields:
+ * field_mav_image_style (lightbox display) and
+ * field_mav_thumbnail_style (carousel).
+ */
+function media_album_av_update_10312(): string {
+  $entity_type = 'node';
+  $bundle = 'media_album_av';
+  $definitions = [
+    'field_mav_image_style' => [
+      'label' => 'Image style (lightbox display)',
+      'description' => 'Derivative used for the large image displayed in the lightbox when clicking a carousel thumbnail.',
+      'default' => 'media_album_av',
+    ],
+    'field_mav_thumbnail_style' => [
+      'label' => 'Thumbnail style (carousel)',
+      'description' => 'Derivative used for thumbnails in the album carousel/grid.',
+      'default' => 'medium',
+    ],
+  ];
+  $created = [];
+  $migrated = 0;
+
+  foreach ($definitions as $field_name => $info) {
+    if (!FieldStorageConfig::loadByName($entity_type, $field_name)) {
+      FieldStorageConfig::create([
+        'field_name' => $field_name,
+        'entity_type' => $entity_type,
+        'type' => 'list_string',
+        'cardinality' => 1,
+        'translatable' => FALSE,
+        'settings' => [
+          'allowed_values' => [],
+          'allowed_values_function' => 'media_album_av_image_style_options',
+        ],
+      ])->save();
+      $created[] = "storage:$field_name";
+    }
+
+    if (!FieldConfig::loadByName($entity_type, $bundle, $field_name)) {
+      FieldConfig::create([
+        'field_name' => $field_name,
+        'entity_type' => $entity_type,
+        'bundle' => $bundle,
+        'label' => $info['label'],
+        'description' => $info['description'],
+        'required' => FALSE,
+        'translatable' => FALSE,
+        'default_value' => [['value' => $info['default']]],
+      ])->save();
+      $created[] = "field:$field_name";
+    }
+
+    $form_display = EntityFormDisplay::load("$entity_type.$bundle.default");
+    if ($form_display && !$form_display->getComponent($field_name)) {
+      $form_display->setComponent($field_name, [
+        'type' => 'options_select',
+        'weight' => $field_name === 'field_mav_image_style' ? 9 : 10,
+        'region' => 'content',
+        'settings' => [],
+        'third_party_settings' => [],
+      ])->save();
+      $created[] = "form_display:$field_name";
+    }
+
+    $view_display = EntityViewDisplay::load("$entity_type.$bundle.default");
+    if ($view_display && !$view_display->getComponent($field_name)) {
+      $view_display->setComponent($field_name, [
+        'type' => 'string',
+        'weight' => $field_name === 'field_mav_image_style' ? 9 : 10,
+        'region' => 'content',
+        'label' => 'above',
+        'settings' => ['link_to_entity' => FALSE],
+        'third_party_settings' => [],
+      ])->save();
+      $created[] = "view_display:$field_name";
+    }
+  }
+
+  // Migrate JSON values to the new fields.
+  $nids = \Drupal::entityQuery('node')
+    ->condition('type', $bundle)
+    ->accessCheck(FALSE)
+    ->execute();
+  if ($nids) {
+    $nodes = \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids);
+    foreach ($nodes as $node) {
+      if (!$node->hasField('field_media_album_av_grouping')) {
+        continue;
+      }
+      $image_style = '';
+      $thumbnail_style = '';
+      foreach ($node->get('field_media_album_av_grouping') as $item) {
+        $decoded = json_decode($item->value ?? '', TRUE);
+        if (!is_array($decoded)) {
+          continue;
+        }
+        if (!empty($decoded['image_style'])) {
+          $image_style = (string) $decoded['image_style'];
+        }
+        if (!empty($decoded['thumbnail_style'])) {
+          $thumbnail_style = (string) $decoded['thumbnail_style'];
+        }
+      }
+      $changed = FALSE;
+      if ($image_style !== '' && $node->hasField('field_mav_image_style') && $node->get('field_mav_image_style')->isEmpty()) {
+        $node->set('field_mav_image_style', $image_style);
+        $changed = TRUE;
+      }
+      if ($thumbnail_style !== '' && $node->hasField('field_mav_thumbnail_style') && $node->get('field_mav_thumbnail_style')->isEmpty()) {
+        $node->set('field_mav_thumbnail_style', $thumbnail_style);
+        $changed = TRUE;
+      }
+      if ($changed) {
+        $node->save();
+        $migrated++;
+      }
+    }
+  }
+
+  $message = t('Created dedicated image style fields on albums; migrated @count album(s).', ['@count' => $migrated]);
+  if ($created) {
+    $message .= ' ' . t('Created: @list.', ['@list' => implode(', ', $created)]);
+  }
+  return $message;
 }

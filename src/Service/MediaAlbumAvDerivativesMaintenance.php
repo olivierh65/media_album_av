@@ -6,6 +6,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\file\FileInterface;
 use Drupal\image\Entity\ImageStyle;
 use Drupal\media\MediaInterface;
+use Drupal\media_album_s3\Service\DerivativeGenerator;
 use Drupal\node\NodeInterface;
 
 /**
@@ -21,13 +22,24 @@ class MediaAlbumAvDerivativesMaintenance {
   protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
+   * The shared derivative generator.
+   *
+   * @var \Drupal\media_album_s3\Service\DerivativeGenerator|null
+   */
+  protected ?DerivativeGenerator $derivativeGenerator;
+
+  /**
    * Constructs the derivatives maintenance service.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   Entity type manager.
+   * @param \Drupal\media_album_s3\Service\DerivativeGenerator|null $derivative_generator
+   *   The shared derivative generator, when the media_album_s3
+   *   module is available.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, ?DerivativeGenerator $derivative_generator = NULL) {
     $this->entityTypeManager = $entity_type_manager;
+    $this->derivativeGenerator = $derivative_generator;
   }
 
   /**
@@ -134,11 +146,15 @@ class MediaAlbumAvDerivativesMaintenance {
             )
             : $style->buildUri($uri);
 
-          if ($style->createDerivative($uri, $derivative_uri)) {
+          $created = $this->derivativeGenerator
+            ? $this->derivativeGenerator->generate($style, $uri, $derivative_uri)
+            : $style->createDerivative($uri, $derivative_uri);
+
+          if ($created) {
             $stats['derivatives_generated']++;
           }
         }
-        catch (\Exception $e) {
+        catch (\Throwable $e) {
           $stats['errors']++;
           \Drupal::logger('media_album_av')->warning(
             'Derivative generation failed for media @mid on style @style: @message',

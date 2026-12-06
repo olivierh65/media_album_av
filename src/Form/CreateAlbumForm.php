@@ -9,6 +9,7 @@ use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
+use Drupal\views\Views;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -177,11 +178,11 @@ class CreateAlbumForm extends FormBase {
 
     $form['album_info']['image_style'] = [
       '#type' => 'select',
-      '#title' => $this->t('Image style'),
+      '#title' => $this->t('Image style (lightbox display)'),
       '#options' => ['' => $this->t('- None -')] + $image_style_options,
       '#default_value' => $default_image_style,
       '#required' => FALSE,
-      '#description' => $this->t('Style applied to full-size images in the album gallery.'),
+      '#description' => $this->t('Derivative used for the large image displayed in the lightbox when clicking a carousel thumbnail.'),
     ];
 
     $default_thumbnail_style = $grouping_defaults['thumbnail_style'] ?: 'medium';
@@ -191,11 +192,11 @@ class CreateAlbumForm extends FormBase {
 
     $form['album_info']['thumbnail_style'] = [
       '#type' => 'select',
-      '#title' => $this->t('Thumbnail style'),
+      '#title' => $this->t('Thumbnail style (carousel)'),
       '#options' => ['' => $this->t('- None -')] + $image_style_options,
       '#default_value' => $default_thumbnail_style,
       '#required' => FALSE,
-      '#description' => $this->t('Style applied to thumbnails in the album gallery.'),
+      '#description' => $this->t('Derivative used for thumbnails in the album carousel/grid.'),
     ];
 
     // ==========================================
@@ -599,6 +600,18 @@ class CreateAlbumForm extends FormBase {
         $node_data[$grouping_config_field] = $grouping_config_values;
       }
 
+      // Dedicated image style fields (visible in admin, validated).
+      if (array_key_exists('image_style', $values['album_info']) && $values['album_info']['image_style'] !== '') {
+        $node_data['field_mav_image_style'] = [
+          'value' => $values['album_info']['image_style'],
+        ];
+      }
+      if (array_key_exists('thumbnail_style', $values['album_info']) && $values['album_info']['thumbnail_style'] !== '') {
+        $node_data['field_mav_thumbnail_style'] = [
+          'value' => $values['album_info']['thumbnail_style'],
+        ];
+      }
+
       // Create the node.
       $node = $this->entityTypeManager->getStorage('node')->create($node_data);
 
@@ -709,6 +722,30 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
+   * Get default image style IDs from the fancybox gallery view configuration.
+   *
+   * @return array
+   *   Array with 'image_style' and 'thumbnail_style' keys.
+   */
+  protected function getDefaultStylesFromView(): array {
+    $defaults = ['image_style' => 'media_album_av', 'thumbnail_style' => 'medium'];
+    $view = Views::getView('media_album_av');
+    if (!$view) {
+      return $defaults;
+    }
+    $view->setDisplay('media_album_av');
+    $style_options = $view->display_handler->getOption('style');
+    $options = $style_options['options']['image'] ?? [];
+    if (isset($options['image_full_style']) && $options['image_full_style']) {
+      $defaults['image_style'] = $options['image_full_style'];
+    }
+    if (isset($options['image_thumbnail_style']) && $options['image_thumbnail_style']) {
+      $defaults['thumbnail_style'] = $options['image_thumbnail_style'];
+    }
+    return $defaults;
+  }
+
+  /**
    * Get the available media storage location options.
    *
    * "Album S3" (albumav://) is only offered when the Media Album S3 module is
@@ -782,7 +819,8 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
-   * Read default grouping options from the node content type field defaults.
+   * Read default grouping options from the node content type field defaults,
+   * falling back to the fancybox gallery view configuration.
    *
    * @param string $content_type
    *   Content type machine name.
@@ -799,6 +837,11 @@ class CreateAlbumForm extends FormBase {
       'image_style' => '',
       'thumbnail_style' => '',
     ];
+
+    // First, get view-level defaults as base fallback.
+    $view_defaults = $this->getDefaultStylesFromView();
+    $defaults['image_style'] = $view_defaults['image_style'];
+    $defaults['thumbnail_style'] = $view_defaults['thumbnail_style'];
 
     $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
     if (empty($field_definitions[$grouping_field])) {
@@ -817,14 +860,14 @@ class CreateAlbumForm extends FormBase {
           continue;
         }
         foreach (array_keys($defaults) as $key) {
-          if (array_key_exists($key, $decoded)) {
+          if (array_key_exists($key, $decoded) && $decoded[$key] !== '') {
             $defaults[$key] = (string) $decoded[$key];
           }
         }
       }
     }
     catch (\Exception $e) {
-      // Keep empty defaults when field default values are not readable.
+      // Keep view defaults when field default values are not readable.
     }
 
     return $defaults;

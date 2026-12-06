@@ -42,8 +42,56 @@ class MediaAlbumAvCheckForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
-    $albums = $this->checker->getAlbumsDetails();
+    // Step 1: selection form (fast, no album loading).
+    $stored = \Drupal::service('tempstore.private')->get('media_album_av')->get('check_results');
+    if (is_array($stored) && !empty($stored['albums'])) {
+      $form_state->set('media_album_av_check_results', $stored);
+      \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
+    }
+    if (!$form_state->get('media_album_av_check_results')) {
+      return $this->buildSelectionForm($form, $form_state);
+    }
 
+    // Step 2: display batch results.
+    return $this->buildResultsForm($form, $form_state);
+  }
+
+  /**
+   * Builds the check selection form.
+   */
+  protected function buildSelectionForm(array $form, FormStateInterface $form_state): array {
+    $form['intro'] = [
+      '#markup' => '<p>' . $this->t('Select the checks to run. Each check runs in batch so large galleries stay responsive.') . '</p>',
+    ];
+
+    $form['checks'] = [
+      '#type' => 'checkboxes',
+      '#title' => $this->t('Checks to run'),
+      '#options' => [
+        'references' => $this->t('Media references (broken links, missing media)'),
+        'files' => $this->t('Source files (existence on storage)'),
+        'storage_config' => $this->t('Album storage configuration (storage location, derivatives storage)'),
+      ],
+      '#default_value' => ['references', 'files', 'storage_config'],
+    ];
+
+    $form['actions'] = ['#type' => 'actions'];
+    $form['actions']['submit'] = [
+      '#type' => 'submit',
+      '#value' => $this->t('Run checks'),
+      '#button_type' => 'primary',
+    ];
+
+    return $form;
+  }
+
+  /**
+   * Builds the results display from batch results.
+   */
+  protected function buildResultsForm(array $form, FormStateInterface $form_state): array {
+    $results = $form_state->get('media_album_av_check_results') ?? [];
+    $albums = $results['albums'] ?? [];
+    $selected = $results['selected'] ?? [];
     if (empty($albums)) {
       $form['status'] = [
         '#markup' => '<p><strong>ℹ️ ' . $this->t('No albums found.') . '</strong></p>',
@@ -140,6 +188,17 @@ class MediaAlbumAvCheckForm extends FormBase {
       ])
       . '</p>';
 
+    // Album storage configuration check (Option C prerequisites).
+    $storage_issues = $this->collectStorageConfigIssues(array_keys($albums));
+    if (!empty($storage_issues)) {
+      $has_issues = TRUE;
+      $summary .= '<p class="media-album-av-summary has-issues">'
+        . $this->t('@count album(s) with missing storage configuration (see Storage configuration section).', [
+          '@count' => count($storage_issues),
+        ])
+        . '</p>';
+    }
+
     $form['intro'] = [
       '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
     ];
@@ -177,6 +236,45 @@ class MediaAlbumAvCheckForm extends FormBase {
       $form['anomalies']['status'] = [
         '#markup' => '<p class="media-album-av-summary"><strong>✅ '
         . $this->t('No anomaly detected.') . '</strong></p>',
+      ];
+    }
+
+    $form['storage_config'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Storage configuration (@count)', ['@count' => count($storage_issues)]),
+      '#open' => !empty($storage_issues),
+      '#attributes' => [
+        'class' => array_merge(
+          ['media-album-av-storage-config'],
+          !empty($storage_issues) ? ['has-issues'] : []
+        ),
+      ],
+    ];
+    if (!empty($storage_issues)) {
+      $form['storage_config']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'album' => $this->t('Album'),
+          'nid' => $this->t('NID'),
+          'missing' => $this->t('Missing fields'),
+        ],
+        '#rows' => array_map(fn (array $row) => [
+          'album' => $row['title'],
+          'nid' => $row['nid'],
+          'missing' => implode(', ', $row['missing']),
+        ], $storage_issues),
+        '#attributes' => [
+          'class' => ['media-album-av-check-table', 'media-album-av-storage-table'],
+        ],
+      ];
+      $form['storage_config']['help'] = [
+        '#markup' => '<p>' . $this->t('These albums were created before the storage fields existed or outside the creation form. Edit each album to set Media storage location and Derivatives storage.') . '</p>',
+      ];
+    }
+    else {
+      $form['storage_config']['status'] = [
+        '#markup' => '<p class="media-album-av-summary"><strong>✅ '
+        . $this->t('All albums have their storage configuration.') . '</strong></p>',
       ];
     }
 
@@ -290,7 +388,145 @@ class MediaAlbumAvCheckForm extends FormBase {
    * {@inheritdoc}
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
-    $form_state->setRebuild(TRUE);
+    $selected = array_filter($form_state->getValue('checks') ?? []);
+    if (empty($selected)) {
+      $this->messenger()->addError($this->t('Select at least one check to run.'));
+      $form_state->setRebuild(TRUE);
+      return;
+    }
+
+    $batch = (new \Drupal\Core\Batch\BatchBuilder())
+      ->setTitle($this->t('Checking albums'))
+      ->setInitMessage($this->t('Starting checks...'))
+      ->setProgressMessage($this->t('Processed @current out of @total.'))
+      ->setErrorMessage($this->t('An error occurred.'))
+      ->setFinishCallback([$this, 'batchFinished']);
+    $batch->addOperation([$this, 'collectAlbumsBatch'], [array_keys($selected)]);
+    $batch->addOperation([$this, 'checkAlbumsBatch'], [array_keys($selected)]);
+    $batch->addOperation([$this, 'finishCheckBatch'], [array_keys($selected)]);
+    $batch_array = $batch->toArray();
+    // Stay on the check form so the report is displayed (default batch
+    // behavior would return to the previous page, e.g. the dashboard).
+    $batch_array['destination'] = \Drupal\Core\Url::fromRoute('media_album_av.check_albums')->toString();
+    batch_set($batch_array);
+  }
+
+  /**
+   * Batch operation: collect album IDs.
+   */
+  public function collectAlbumsBatch(array $selected, array &$context): void {
+    if (empty($context['sandbox'])) {
+      $nids = \Drupal::entityQuery('node')
+        ->condition('type', 'media_album_av')
+        ->accessCheck(FALSE)
+        ->execute();
+      $context['sandbox']['nids'] = array_values($nids);
+      $context['sandbox']['max'] = 1;
+      $context['sandbox']['progress'] = 0;
+    }
+    $context['results']['nids'] = $context['sandbox']['nids'];
+    $context['results']['selected'] = $selected;
+    $context['sandbox']['progress'] = 1;
+    $context['finished'] = 1;
+  }
+
+  /**
+   * Batch operation: run selected checks album by album.
+   *
+   * NOTE: $context['sandbox'] is wiped between batch OPERATIONS, so partial
+   * results must accumulate in $context['results'] (which persists).
+   */
+  public function checkAlbumsBatch(array $selected, array &$context): void {
+    $nids = $context['results']['nids'] ?? [];
+    if (empty($context['sandbox'])) {
+      $context['sandbox']['progress'] = 0;
+      $context['sandbox']['max'] = count($nids);
+    }
+    if (!isset($context['results']['albums'])) {
+      $context['results']['albums'] = [];
+    }
+
+    $limit = 5;
+    $start = $context['sandbox']['progress'];
+    $end = min($start + $limit, count($nids));
+    $slice = array_slice($nids, $start, $limit);
+
+    foreach ($slice as $nid) {
+      $album_data = $this->checker->getAlbumDetails((int) $nid, $selected);
+      if ($album_data) {
+        $context['results']['albums'][$nid] = $album_data;
+      }
+    }
+
+    $context['sandbox']['progress'] = $end;
+    $context['finished'] = $end >= count($nids) ? 1 : $end / max(1, count($nids));
+  }
+
+  /**
+   * Batch operation: finalize results.
+   */
+  public function finishCheckBatch(array $selected, array &$context): void {
+    $context['results']['selected'] = $selected;
+    if (!isset($context['results']['albums'])) {
+      $context['results']['albums'] = [];
+    }
+    $context['finished'] = 1;
+  }
+
+  /**
+   * Batch finished callback: redisplay the form with results.
+   */
+  public function batchFinished(bool $success, array $results, array $operations): void {
+    if (!$success) {
+      \Drupal::messenger()->addError($this->t('Album checks failed.'));
+      return;
+    }
+    // Store results in tempstore so the rebuilt form can display them.
+    \Drupal::service('tempstore.private')->get('media_album_av')->set('check_results', $results);
+    // Stay on the check form to display the report (do NOT redirect to
+    // the dashboard: the batch API redirects to the form route by default
+    // when no redirect is set here).
+  }
+
+  /**
+   * Collects albums with missing storage configuration.
+   *
+   * @param int[] $nids
+   *   Album node IDs to check.
+   *
+   * @return array
+   *   Array of ['nid' => ..., 'title' => ..., 'missing' => [...]] entries.
+   */
+  protected function collectStorageConfigIssues(array $nids): array {
+    $issues = [];
+    if (empty($nids)) {
+      return $issues;
+    }
+
+    /** @var \Drupal\media_album_av\Service\AlbumConfigService $config */
+    $config = \Drupal::service('media_album_av.album_config');
+    $storage_field = $config->getStorageField();
+    $thumbnail_field = $config->getThumbnailStorageField();
+
+    $nodes = \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids);
+    foreach ($nodes as $node) {
+      $missing = [];
+      if (!$node->hasField($storage_field) || $node->get($storage_field)->isEmpty()) {
+        $missing[] = $storage_field;
+      }
+      if (!$node->hasField($thumbnail_field) || $node->get($thumbnail_field)->isEmpty()) {
+        $missing[] = $thumbnail_field;
+      }
+      if (!empty($missing)) {
+        $issues[] = [
+          'nid' => (int) $node->id(),
+          'title' => $node->label(),
+          'missing' => $missing,
+        ];
+      }
+    }
+
+    return $issues;
   }
 
 }

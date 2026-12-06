@@ -540,6 +540,106 @@ function media_album_av_page_attachments(array &$attachments): void {
 }
 
 /**
+ * Migrate existing albums to use view-level default styles if they don't have explicit settings.
+ *
+ * This is a one-time migration for Option C (album-level styles only).
+ * Run via: drush php:eval 'media_album_av_migrate_album_styles()'
+ *
+ * @return array
+ *   Migration statistics.
+ */
+function media_album_av_migrate_album_styles(): array {
+  $stats = ['updated' => 0, 'skipped' => 0, 'errors' => 0];
+
+  // Get view-level defaults.
+  $view_defaults = ['image_style' => 'media_album_av', 'thumbnail_style' => 'medium'];
+  $view = \Drupal\views\Views::getView('media_album_av');
+  if ($view && $view->setDisplay('media_album_av')) {
+    $style_options = $view->display_handler->getOption('style');
+    $options = $style_options['options']['image'] ?? [];
+    if (!empty($options['image_full_style'])) {
+      $view_defaults['image_style'] = $options['image_full_style'];
+    }
+    if (!empty($options['image_thumbnail_style'])) {
+      $view_defaults['thumbnail_style'] = $options['image_thumbnail_style'];
+    }
+  }
+
+  $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+    ->condition('type', 'media_album_av')
+    ->condition('status', 1)
+    ->accessCheck(FALSE)
+    ->execute();
+
+  foreach ($nids as $nid) {
+    $album = \Drupal\node\Entity\Node::load($nid);
+    if (!$album || !$album->hasField('field_media_album_av_grouping')) {
+      $stats['skipped']++;
+      continue;
+    }
+
+    $has_explicit = FALSE;
+    $grouping_config_values = [];
+
+    foreach ($album->get('field_media_album_av_grouping') as $item) {
+      $value = $item->value ?? '';
+      if (empty($value)) {
+        continue;
+      }
+      $decoded = json_decode($value, TRUE);
+      if (!is_array($decoded)) {
+        continue;
+      }
+      $grouping_config_values[] = $decoded;
+
+      if (isset($decoded['image_style']) && $decoded['image_style'] !== '') {
+        $has_explicit = TRUE;
+      }
+      if (isset($decoded['thumbnail_style']) && $decoded['thumbnail_style'] !== '') {
+        $has_explicit = TRUE;
+      }
+    }
+
+    if ($has_explicit) {
+      $stats['skipped']++;
+      continue;
+    }
+
+    $updated_values = [];
+    foreach ($grouping_config_values as $decoded) {
+      $updated = $decoded;
+      if (empty($updated['image_style'])) {
+        $updated['image_style'] = 'media_album_av';
+      }
+      if (empty($updated['thumbnail_style'])) {
+        $updated['thumbnail_style'] = 'medium';
+      }
+      $updated_values[] = ['value' => json_encode($updated)];
+    }
+
+    if (empty($updated_values)) {
+      $stats['skipped']++;
+      continue;
+    }
+
+    try {
+      $album->set('field_media_album_av_grouping', $updated_values);
+      $album->save();
+      $stats['updated']++;
+    }
+    catch (\Throwable $e) {
+      $stats['errors']++;
+      \Drupal::logger('media_album_av')->error('Failed to migrate album @nid: @error', [
+        '@nid' => $nid,
+        '@error' => $e->getMessage(),
+      ]);
+    }
+  }
+
+  return $stats;
+}
+
+/**
  * Implements hook_cron().
  *
  * Purges expired album exports (package directories + archives tracked in
@@ -562,6 +662,20 @@ function media_album_av_cron(): void {
       '@hours' => $hours,
     ]);
   }
+}
+
+/**
+ * Allowed values callback for album image style fields.
+ *
+ * @return array
+ *   Image style options keyed by style ID.
+ */
+function media_album_av_image_style_options(): array {
+  $options = [];
+  foreach (\Drupal::entityTypeManager()->getStorage('image_style')->loadMultiple() as $style) {
+    $options[$style->id()] = $style->label();
+  }
+  return $options;
 }
 
 /**

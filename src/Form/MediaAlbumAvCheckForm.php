@@ -42,8 +42,56 @@ class MediaAlbumAvCheckForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
-    $albums = $this->checker->getAlbumsDetails();
+    // Step 1: selection form (fast, no album loading).
+    $stored = \Drupal::service('tempstore.private')->get('media_album_av')->get('check_results');
+    if (is_array($stored) && !empty($stored['albums'])) {
+      $form_state->set('media_album_av_check_results', $stored);
+      \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
+    }
+    if (!$form_state->get('media_album_av_check_results')) {
+      return $this->buildSelectionForm($form, $form_state);
+    }
 
+    // Step 2: display batch results.
+    return $this->buildResultsForm($form, $form_state);
+  }
+
+  /**
+   * Builds the check selection form.
+   */
+  protected function buildSelectionForm(array $form, FormStateInterface $form_state): array {
+    $form['intro'] = [
+      '#markup' => '<p>' . $this->t('Select the checks to run. Each check runs in batch so large galleries stay responsive.') . '</p>',
+    ];
+
+    $form['checks'] = [
+      '#type' => 'checkboxes',
+      '#title' => $this->t('Checks to run'),
+      '#options' => [
+        'references' => $this->t('Media references (broken links, missing media)'),
+        'files' => $this->t('Source files (existence on storage)'),
+        'storage_config' => $this->t('Album storage configuration (storage location, derivatives storage)'),
+      ],
+      '#default_value' => ['references', 'files', 'storage_config'],
+    ];
+
+    $form['actions'] = ['#type' => 'actions'];
+    $form['actions']['submit'] = [
+      '#type' => 'submit',
+      '#value' => $this->t('Run checks'),
+      '#button_type' => 'primary',
+    ];
+
+    return $form;
+  }
+
+  /**
+   * Builds the results display from batch results.
+   */
+  protected function buildResultsForm(array $form, FormStateInterface $form_state): array {
+    $results = $form_state->get('media_album_av_check_results') ?? [];
+    $albums = $results['albums'] ?? [];
+    $selected = $results['selected'] ?? [];
     if (empty($albums)) {
       $form['status'] = [
         '#markup' => '<p><strong>ℹ️ ' . $this->t('No albums found.') . '</strong></p>',
@@ -340,7 +388,90 @@ class MediaAlbumAvCheckForm extends FormBase {
    * {@inheritdoc}
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
-    $form_state->setRebuild(TRUE);
+    $selected = array_filter($form_state->getValue('checks') ?? []);
+    if (empty($selected)) {
+      $this->messenger()->addError($this->t('Select at least one check to run.'));
+      $form_state->setRebuild(TRUE);
+      return;
+    }
+
+    $batch = (new \Drupal\Core\Batch\BatchBuilder())
+      ->setTitle($this->t('Checking albums'))
+      ->setInitMessage($this->t('Starting checks...'))
+      ->setProgressMessage($this->t('Processed @current out of @total.'))
+      ->setErrorMessage($this->t('An error occurred.'))
+      ->setFinishCallback([$this, 'batchFinished']);
+    $batch->addOperation([$this, 'collectAlbumsBatch'], [array_keys($selected)]);
+    $batch->addOperation([$this, 'checkAlbumsBatch'], [array_keys($selected)]);
+    $batch->addOperation([$this, 'finishCheckBatch'], [array_keys($selected)]);
+    batch_set($batch->toArray());
+  }
+
+  /**
+   * Batch operation: collect album IDs.
+   */
+  public function collectAlbumsBatch(array $selected, array &$context): void {
+    if (empty($context['sandbox'])) {
+      $nids = \Drupal::entityQuery('node')
+        ->condition('type', 'media_album_av')
+        ->accessCheck(FALSE)
+        ->execute();
+      $context['sandbox']['nids'] = array_values($nids);
+      $context['sandbox']['max'] = 1;
+      $context['sandbox']['progress'] = 0;
+    }
+    $context['results']['nids'] = $context['sandbox']['nids'];
+    $context['results']['selected'] = $selected;
+    $context['sandbox']['progress'] = 1;
+    $context['finished'] = 1;
+  }
+
+  /**
+   * Batch operation: run selected checks album by album.
+   */
+  public function checkAlbumsBatch(array $selected, array &$context): void {
+    $nids = $context['results']['nids'] ?? [];
+    if (empty($context['sandbox'])) {
+      $context['sandbox']['progress'] = 0;
+      $context['sandbox']['max'] = count($nids);
+      $context['sandbox']['albums'] = [];
+    }
+
+    $limit = 5;
+    $start = $context['sandbox']['progress'];
+    $end = min($start + $limit, count($nids));
+    $slice = array_slice($nids, $start, $limit);
+
+    foreach ($slice as $nid) {
+      $album_data = $this->checker->getAlbumDetails((int) $nid, $selected);
+      if ($album_data) {
+        $context['sandbox']['albums'][$nid] = $album_data;
+      }
+    }
+
+    $context['sandbox']['progress'] = $end;
+    $context['finished'] = $end >= count($nids) ? 1 : $end / max(1, count($nids));
+  }
+
+  /**
+   * Batch operation: finalize results.
+   */
+  public function finishCheckBatch(array $selected, array &$context): void {
+    $context['results']['albums'] = $context['sandbox']['albums'] ?? [];
+    $context['results']['selected'] = $selected;
+    $context['finished'] = 1;
+  }
+
+  /**
+   * Batch finished callback: redisplay the form with results.
+   */
+  public function batchFinished(bool $success, array $results, array $operations): void {
+    if (!$success) {
+      \Drupal::messenger()->addError($this->t('Album checks failed.'));
+      return;
+    }
+    // Store results in tempstore so the rebuilt form can display them.
+    \Drupal::service('tempstore.private')->get('media_album_av')->set('check_results', $results);
   }
 
   /**

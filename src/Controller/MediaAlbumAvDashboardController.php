@@ -216,6 +216,12 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'description' => $this->t('Diagnostiquer et corriger les vidéos (faststart, ré-encodage).'),
         'icon' => 'video',
       ],
+      'regenerate_derivatives' => [
+        'route' => 'media_album_av.regenerate_derivatives',
+        'title' => $this->t('Regenerate Derivatives'),
+        'description' => $this->t('Regenerate image style derivatives for all album media.'),
+        'icon' => 'refresh',
+      ],
     ];
 
     $links = [];

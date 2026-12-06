@@ -120,6 +120,14 @@ media_album_av.export_import_progress:
   requirements:
     _permission: 'media_album_av.export_import'
 
+media_album_av.regenerate_derivatives:
+  path: '/admin/content/media-album-av/regenerate-derivatives'
+  defaults:
+    _form: '\Drupal\media_album_av\Form\MediaAlbumAvRegenerateDerivativesForm'
+    _title: 'Media Album AV – Regenerate Derivatives'
+  requirements:
+    _permission: 'media_album_av.administer_settings'
+
 media_album_av.delete_album:
   path: '/admin/content/media-album-av/delete/{node}'
   defaults:

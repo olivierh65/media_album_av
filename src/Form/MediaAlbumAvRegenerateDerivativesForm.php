@@ -12,6 +12,7 @@ namespace Drupal\media_album_av\Form;
   use Drupal\media_album_s3\Service\ThumbnailStorage;
   use Drupal\Core\Image\ImageFactory;
   use Drupal\Core\File\FileUrlGeneratorInterface;
+  use Drupal\Core\StreamWrapper\StreamWrapperManager;
   use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
   use Symfony\Component\DependencyInjection\ContainerInterface;

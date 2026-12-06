@@ -178,11 +178,11 @@ class CreateAlbumForm extends FormBase {
 
     $form['album_info']['image_style'] = [
       '#type' => 'select',
-      '#title' => $this->t('Image style'),
+      '#title' => $this->t('Image style (lightbox display)'),
       '#options' => ['' => $this->t('- None -')] + $image_style_options,
       '#default_value' => $default_image_style,
       '#required' => FALSE,
-      '#description' => $this->t('Style applied to full-size images in the album gallery.'),
+      '#description' => $this->t('Derivative used for the large image displayed in the lightbox when clicking a carousel thumbnail.'),
     ];
 
     $default_thumbnail_style = $grouping_defaults['thumbnail_style'] ?: 'medium';
@@ -192,11 +192,11 @@ class CreateAlbumForm extends FormBase {
 
     $form['album_info']['thumbnail_style'] = [
       '#type' => 'select',
-      '#title' => $this->t('Thumbnail style'),
+      '#title' => $this->t('Thumbnail style (carousel)'),
       '#options' => ['' => $this->t('- None -')] + $image_style_options,
       '#default_value' => $default_thumbnail_style,
       '#required' => FALSE,
-      '#description' => $this->t('Style applied to thumbnails in the album gallery.'),
+      '#description' => $this->t('Derivative used for thumbnails in the album carousel/grid.'),
     ];
 
     // ==========================================

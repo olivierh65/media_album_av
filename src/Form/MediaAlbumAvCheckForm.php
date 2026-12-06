@@ -140,6 +140,17 @@ class MediaAlbumAvCheckForm extends FormBase {
       ])
       . '</p>';
 
+    // Album storage configuration check (Option C prerequisites).
+    $storage_issues = $this->collectStorageConfigIssues(array_keys($albums));
+    if (!empty($storage_issues)) {
+      $has_issues = TRUE;
+      $summary .= '<p class="media-album-av-summary has-issues">'
+        . $this->t('@count album(s) with missing storage configuration (see Storage configuration section).', [
+          '@count' => count($storage_issues),
+        ])
+        . '</p>';
+    }
+
     $form['intro'] = [
       '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
     ];
@@ -177,6 +188,45 @@ class MediaAlbumAvCheckForm extends FormBase {
       $form['anomalies']['status'] = [
         '#markup' => '<p class="media-album-av-summary"><strong>✅ '
         . $this->t('No anomaly detected.') . '</strong></p>',
+      ];
+    }
+
+    $form['storage_config'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Storage configuration (@count)', ['@count' => count($storage_issues)]),
+      '#open' => !empty($storage_issues),
+      '#attributes' => [
+        'class' => array_merge(
+          ['media-album-av-storage-config'],
+          !empty($storage_issues) ? ['has-issues'] : []
+        ),
+      ],
+    ];
+    if (!empty($storage_issues)) {
+      $form['storage_config']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'album' => $this->t('Album'),
+          'nid' => $this->t('NID'),
+          'missing' => $this->t('Missing fields'),
+        ],
+        '#rows' => array_map(fn (array $row) => [
+          'album' => $row['title'],
+          'nid' => $row['nid'],
+          'missing' => implode(', ', $row['missing']),
+        ], $storage_issues),
+        '#attributes' => [
+          'class' => ['media-album-av-check-table', 'media-album-av-storage-table'],
+        ],
+      ];
+      $form['storage_config']['help'] = [
+        '#markup' => '<p>' . $this->t('These albums were created before the storage fields existed or outside the creation form. Edit each album to set Media storage location and Derivatives storage.') . '</p>',
+      ];
+    }
+    else {
+      $form['storage_config']['status'] = [
+        '#markup' => '<p class="media-album-av-summary"><strong>✅ '
+        . $this->t('All albums have their storage configuration.') . '</strong></p>',
       ];
     }
 
@@ -291,6 +341,47 @@ class MediaAlbumAvCheckForm extends FormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $form_state->setRebuild(TRUE);
+  }
+
+  /**
+   * Collects albums with missing storage configuration.
+   *
+   * @param int[] $nids
+   *   Album node IDs to check.
+   *
+   * @return array
+   *   Array of ['nid' => ..., 'title' => ..., 'missing' => [...]] entries.
+   */
+  protected function collectStorageConfigIssues(array $nids): array {
+    $issues = [];
+    if (empty($nids)) {
+      return $issues;
+    }
+
+    /** @var \Drupal\media_album_av\Service\AlbumConfigService $config */
+    $config = \Drupal::service('media_album_av.album_config');
+    $storage_field = $config->getStorageField();
+    $thumbnail_field = $config->getThumbnailStorageField();
+
+    $nodes = \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids);
+    foreach ($nodes as $node) {
+      $missing = [];
+      if (!$node->hasField($storage_field) || $node->get($storage_field)->isEmpty()) {
+        $missing[] = $storage_field;
+      }
+      if (!$node->hasField($thumbnail_field) || $node->get($thumbnail_field)->isEmpty()) {
+        $missing[] = $thumbnail_field;
+      }
+      if (!empty($missing)) {
+        $issues[] = [
+          'nid' => (int) $node->id(),
+          'title' => $node->label(),
+          'missing' => $missing,
+        ];
+      }
+    }
+
+    return $issues;
   }
 
 }

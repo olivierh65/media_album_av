@@ -665,6 +665,20 @@ function media_album_av_cron(): void {
 }
 
 /**
+ * Allowed values callback for album image style fields.
+ *
+ * @return array
+ *   Image style options keyed by style ID.
+ */
+function media_album_av_image_style_options(): array {
+  $options = [];
+  foreach (\Drupal::entityTypeManager()->getStorage('image_style')->loadMultiple() as $style) {
+    $options[$style->id()] = $style->label();
+  }
+  return $options;
+}
+
+/**
  * Implements hook_theme().
  *
  * @return array<string, array{variables: array<string, mixed>, template: string}>

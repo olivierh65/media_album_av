@@ -600,6 +600,18 @@ class CreateAlbumForm extends FormBase {
         $node_data[$grouping_config_field] = $grouping_config_values;
       }
 
+      // Dedicated image style fields (visible in admin, validated).
+      if (array_key_exists('image_style', $values['album_info']) && $values['album_info']['image_style'] !== '') {
+        $node_data['field_mav_image_style'] = [
+          'value' => $values['album_info']['image_style'],
+        ];
+      }
+      if (array_key_exists('thumbnail_style', $values['album_info']) && $values['album_info']['thumbnail_style'] !== '') {
+        $node_data['field_mav_thumbnail_style'] = [
+          'value' => $values['album_info']['thumbnail_style'],
+        ];
+      }
+
       // Create the node.
       $node = $this->entityTypeManager->getStorage('node')->create($node_data);
 

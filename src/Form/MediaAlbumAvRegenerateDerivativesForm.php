@@ -89,6 +89,19 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   public function buildForm(array $form, FormStateInterface $form_state): array {
     $form['#attached']['library'][] = 'core/drupal.ajax';
 
+    // Remember where the batch was launched from (dashboard in most cases)
+    // so batchFinished() can redirect back there.
+    $destination = \Drupal::request()->query->get('destination');
+    if (is_string($destination) && $destination !== '') {
+      $form_state->set('media_album_av_return_destination', $destination);
+    }
+    elseif ($form_state->get('media_album_av_return_destination') === NULL) {
+      $referer = \Drupal::request()->headers->get('referer');
+      if (is_string($referer) && $referer !== '') {
+        $form_state->set('media_album_av_return_destination', $referer);
+      }
+    }
+
     // Check for album filter from query parameter.
     $album_id = \Drupal::request()->query->get('album');
     if (is_numeric($album_id) && (int) $album_id > 0) {
@@ -185,6 +198,15 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
     else {
       $tempstore->delete('regenerate_album_filter');
+    }
+
+    // Store the return destination for batchFinished().
+    $return_destination = $form_state->get('media_album_av_return_destination');
+    if (is_string($return_destination) && $return_destination !== '') {
+      $tempstore->set('regenerate_return_destination', $return_destination);
+    }
+    else {
+      $tempstore->delete('regenerate_return_destination');
     }
 
     $batch = (new BatchBuilder())
@@ -539,6 +561,20 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
     else {
       \Drupal::messenger()->addError($this->t('Derivative regeneration failed.'));
+    }
+
+    // Redirect back to the page the batch was launched from (dashboard in
+    // most cases). Only internal paths are allowed.
+    try {
+      $destination = \Drupal::service('tempstore.private')->get('media_album_av')->get('regenerate_return_destination');
+      \Drupal::service('tempstore.private')->get('media_album_av')->delete('regenerate_return_destination');
+      if (is_string($destination) && $destination !== '' && str_starts_with($destination, '/')) {
+        $response = new \Symfony\Component\HttpFoundation\RedirectResponse($destination);
+        $response->send();
+      }
+    }
+    catch (\Throwable $e) {
+      // Stay on the default batch redirect when the destination is invalid.
     }
   }
 

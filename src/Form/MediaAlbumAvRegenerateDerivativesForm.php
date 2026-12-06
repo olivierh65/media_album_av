@@ -281,6 +281,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     if ($context['sandbox']['progress'] >= $context['sandbox']['max']) {
       $context['finished'] = 1;
+      // Transmet la liste aux opérations suivantes via results (le sandbox
+      // est vidé entre chaque opération batch).
+      $context['results']['media_files'] = array_values($context['sandbox']['media_files']);
       \Drupal::messenger()->addStatus($this->t('Collected @count media files from albums.', ['@count' => count($context['sandbox']['media_files'])]));
     }
     else {
@@ -292,17 +295,19 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
    * Batch operation: regenerate derivatives for a specific style.
    */
   public function regenerateStyleDerivativesBatch(string $style_id, bool $force, int $limit, array &$context): void {
+    // La liste des médias vient de l'opération précédente via results
+    // (le sandbox est vidé entre chaque opération batch).
+    $media_files = $context['results']['media_files'] ?? [];
     if (empty($context['sandbox'])) {
       $context['sandbox']['progress'] = 0;
       $context['sandbox']['current'] = 0;
-      $context['sandbox']['max'] = 0;
+      $context['sandbox']['max'] = count($media_files);
       $context['sandbox']['style_id'] = $style_id;
       $context['sandbox']['force'] = $force;
       $context['sandbox']['limit'] = $limit;
       $context['sandbox']['processed'] = 0;
       $context['sandbox']['errors'] = 0;
       $context['sandbox']['generated'] = 0;
-      $context['sandbox']['media_files'] = $context['sandbox']['media_files'] ?? [];
     }
 
     $style = ImageStyle::load($style_id);
@@ -311,7 +316,6 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       return;
     }
 
-    $media_files = $context['sandbox']['media_files'];
     $total = count($media_files);
     $context['sandbox']['max'] = $total;
 

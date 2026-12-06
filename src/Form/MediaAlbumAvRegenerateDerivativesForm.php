@@ -46,7 +46,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   /**
    * The image factory.
    *
-   * @var \Drupal\Core\Image\ImageFactory
+   * @var \Drupal\image\ImageFactory
    */
   protected $imageFactory;
 

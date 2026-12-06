@@ -400,7 +400,8 @@ class MediaAlbumAvCheckForm extends FormBase {
       ->setInitMessage($this->t('Starting checks...'))
       ->setProgressMessage($this->t('Processed @current out of @total.'))
       ->setErrorMessage($this->t('An error occurred.'))
-      ->setFinishCallback([$this, 'batchFinished']);
+      ->setFinishCallback([$this, 'batchFinished'])
+      ->setRedirect('media_album_av.check_albums');
     $batch->addOperation([$this, 'collectAlbumsBatch'], [array_keys($selected)]);
     $batch->addOperation([$this, 'checkAlbumsBatch'], [array_keys($selected)]);
     $batch->addOperation([$this, 'finishCheckBatch'], [array_keys($selected)]);
@@ -472,6 +473,9 @@ class MediaAlbumAvCheckForm extends FormBase {
     }
     // Store results in tempstore so the rebuilt form can display them.
     \Drupal::service('tempstore.private')->get('media_album_av')->set('check_results', $results);
+    // Stay on the check form to display the report (do NOT redirect to
+    // the dashboard: the batch API redirects to the form route by default
+    // when no redirect is set here).
   }
 
   /**

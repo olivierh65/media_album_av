@@ -205,9 +205,19 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       ->setErrorMessage($this->t('An error occurred.'))
       ->setFinishCallback([$this, 'batchFinished']);
 
-    foreach ($operations as $operation) {
-      $batch->addOperation(...$operation);
+    // First operation: collect media files.
+    $batch->addOperation([$this, 'collectMediaFilesBatch']);
+
+    // Operations for each style.
+    foreach ($style_ids as $style_id) {
+      $style = ImageStyle::load($style_id);
+      if ($style) {
+        $batch->addOperation([$this, 'regenerateStyleDerivativesBatch'], $style_id, $force, $limit);
+      }
     }
+
+    // Finish operation.
+    $batch->addOperation([$this, 'finishBatch']);
 
     batch_set($batch->toArray());
     $form_state->setRebuild(TRUE);

@@ -49,6 +49,9 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     $album_table_render = [
       '#theme' => 'media_album_av_dashboard_table',
       '#albums' => $stats['albums'],
+      // Cache tag so that deleting/unpublishing an album is reflected
+      // immediately after a redirect, without stale cached rows.
+      '#cache' => ['tags' => ['node_list:media_album_av']],
     ];
     $renderer = \Drupal::service('renderer');
     $album_table = $renderer->renderRoot($album_table_render);
@@ -58,6 +61,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
       '#stats' => $stats,
       '#actions' => $this->getActionLinks(),
       '#album_table' => $album_table,
+      '#cache' => ['tags' => ['node_list:media_album_av']],
     ];
 
     // Add CSS/JS libraries.

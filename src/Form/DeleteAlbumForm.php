@@ -5,10 +5,8 @@ namespace Drupal\media_album_av\Form;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Url;
 use Drupal\node\Entity\Node;
 use Drupal\media\Entity\Media;
-use Drupal\file\Entity\File;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -232,112 +230,51 @@ class DeleteAlbumForm extends FormBase {
     $delete_media = $form_state->getValue('delete_media');
     $delete_files = $form_state->getValue('delete_files');
 
-    $stats = [
-      'media_deleted' => 0,
-      'files_deleted' => 0,
-      'errors' => [],
-    ];
+    $album_title = $album->label();
+    $album_nid = $album->id();
 
     try {
-      // Get media references before deleting the album.
-      $media_to_delete = [];
-      if ($album->hasField('field_media_album_av_media') && !$album->get('field_media_album_av_media')->isEmpty()) {
-        foreach ($album->get('field_media_album_av_media') as $ref) {
-          $media = $ref->entity;
-          if ($media instanceof Media) {
-            $media_to_delete[] = $media;
-          }
-        }
-      }
+      // Add the album deletion job to the queue for background processing.
+      $queue = \Drupal::queue('media_album_av_album_deletion');
+      $queue->createItem([
+        'nid' => $album_nid,
+        'delete_media' => $delete_media,
+        'delete_files' => $delete_files,
+      ]);
 
-      // Delete media entities and files if requested.
-      if ($delete_media && !empty($media_to_delete)) {
-        foreach ($media_to_delete as $media) {
-          try {
-            if ($delete_files) {
-              // Delete files associated with media.
-              $file_ids = $this->getMediaFileIds($media);
-              foreach ($file_ids as $fid) {
-                try {
-                  $file = File::load($fid);
-                  if ($file) {
-                    $file->delete();
-                    $stats['files_deleted']++;
-                  }
-                } catch (\Exception $e) {
-                  $stats['errors'][] = $this->t('Failed to delete file @fid: @error', ['@fid' => $fid, '@error' => $e->getMessage()]);
-                }
-              }
-            }
+      // Unpublish the album so it disappears from active listings and the
+      // public gallery immediately, while the queue worker deletes it in the
+      // background. The worker still loads the node by ID (status is ignored).
+      if ($album->isPublished()) {
+        $album->setUnpublished();
+        $album->save();
 
-            $media->delete();
-            $stats['media_deleted']++;
-          } catch (\Exception $e) {
-            $stats['errors'][] = $this->t('Failed to delete media @mid: @error', ['@mid' => $media->id(), '@error' => $e->getMessage()]);
-          }
-        }
-      }
-
-      // Delete the album node.
-      $album_title = $album->label();
-      $album_nid = $album->id();
-      $album->delete();
-
-      // Build success message.
-      $messages = [];
-      $messages[] = $this->t('Album "@title" (NID @nid) has been deleted.', ['@title' => $album_title, '@nid' => $album_nid]);
-
-      if ($delete_media) {
-        $messages[] = $this->t('@count media entity(ies) deleted.', ['@count' => $stats['media_deleted']]);
-        if ($delete_files) {
-          $messages[] = $this->t('@count file(s) deleted from storage.', ['@count' => $stats['files_deleted']]);
-        }
-      }
-
-      if (!empty($stats['errors'])) {
-        $messages[] = $this->t('Errors occurred: @errors', ['@errors' => implode('; ', $stats['errors'])]);
-        foreach ($messages as $msg) {
-          $this->messenger()->addWarning($msg);
-        }
-        $this->loggerFactory->get('media_album_av')->warning('Album deletion with errors: @errors', ['@errors' => implode('; ', $stats['errors'])]);
-      } else {
-        foreach ($messages as $msg) {
-          $this->messenger()->addStatus($msg);
-        }
-        $this->loggerFactory->get('media_album_av')->notice('Album deleted: @title (NID @nid), media: @media, files: @files', [
-          '@title' => $album_title,
-          '@nid' => $album_nid,
-          '@media' => $stats['media_deleted'],
-          '@files' => $stats['files_deleted'],
+        // Invalidate cache tags so the dashboard listing reflects the
+        // change immediately after redirect (no stale cached page).
+        \Drupal::service('cache_tags.invalidator')->invalidateTags([
+          'node:' . $album_nid,
+          'node_list:media_album_av',
         ]);
       }
+
+      // Show a message to the user.
+      $this->messenger()->addStatus($this->t('Album "@title" (NID @nid) has been queued for deletion and hidden from listings. The deletion will be processed in the background by cron.', [
+        '@title' => $album_title,
+        '@nid' => $album_nid,
+      ]));
+
+      $this->loggerFactory->get('media_album_av')->notice('Album deletion queued: @title (NID @nid), delete_media: @delete_media, delete_files: @delete_files', [
+        '@title' => $album_title,
+        '@nid' => $album_nid,
+        '@delete_media' => $delete_media ? 'yes' : 'no',
+        '@delete_files' => $delete_files ? 'yes' : 'no',
+      ]);
     } catch (\Exception $e) {
-      $this->messenger()->addError($this->t('Failed to delete album: @error', ['@error' => $e->getMessage()]));
-      $this->loggerFactory->get('media_album_av')->error('Album deletion failed: @error', ['@error' => $e->getMessage()]);
+      $this->messenger()->addError($this->t('Failed to queue album deletion: @error', ['@error' => $e->getMessage()]));
+      $this->loggerFactory->get('media_album_av')->error('Failed to queue album deletion: @error', ['@error' => $e->getMessage()]);
     }
 
     $form_state->setRedirect('media_album_av.dashboard');
-  }
-
-  /**
-   * Get file IDs from a media entity.
-   */
-  protected function getMediaFileIds(Media $media): array {
-    $file_ids = [];
-    $field_definitions = $media->getFieldDefinitions();
-    foreach ($field_definitions as $field_name => $field_definition) {
-      if ($field_definition->getType() === 'file' || $field_definition->getType() === 'image') {
-        $field = $media->get($field_name);
-        if (!$field->isEmpty()) {
-          foreach ($field as $item) {
-            if ($item->target_id) {
-              $file_ids[] = $item->target_id;
-            }
-          }
-        }
-      }
-    }
-    return $file_ids;
   }
 
   /**

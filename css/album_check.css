@@ -66,3 +66,34 @@
 .media-album-av-check-table td:nth-child(4) {
   max-width: 420px;
 }
+
+/* Anomalies section */
+.media-album-av-anomalies {
+  margin: 1em 0;
+  padding: 0 12px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+
+.media-album-av-anomalies.has-issues {
+  border-color: #c62828;
+}
+
+.media-album-av-anomalies > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-size: 1.1em;
+  font-weight: bold;
+}
+
+.media-album-av-anomalies.has-issues > summary {
+  color: #c62828;
+}
+
+.media-album-av-anomalies-table td:nth-child(1) {
+  max-width: 280px;
+}
+
+.media-album-av-anomalies-table td:nth-child(5) {
+  white-space: nowrap;
+}

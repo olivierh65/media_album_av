@@ -13,6 +13,9 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class MediaAlbumAvCheckForm extends FormBase {
 
+  /**
+   * The media album checker service.
+   */
   protected MediaAlbumAvChecker $checker;
 
   public function __construct(MediaAlbumAvChecker $checker) {
@@ -50,28 +53,78 @@ class MediaAlbumAvCheckForm extends FormBase {
 
     $form['#attached']['library'][] = 'media_album_av/album_check';
 
-    // Global counters so broken links are visible without opening every
-    // album.
+    // Global counters and a flat anomaly list so broken links are visible
+    // without opening every album.
     $totals = [
       'media' => 0,
       'missing_media' => 0,
       'no_file' => 0,
       'missing_files' => 0,
     ];
-    foreach ($albums as $album_data) {
+    $anomalies = [];
+    foreach ($albums as $nid => $album_data) {
+      $album_label = $this->t('@title (NID @nid)', [
+        '@title' => $album_data['title'],
+        '@nid' => $nid,
+      ]);
+
       foreach ($album_data['media'] as $media_info) {
         $totals['media']++;
+
+        $media_name = Html::escape($media_info['media_name']);
+        if ($media_info['media_path']) {
+          $media_name = '<span class="media-album-av-tip" title="'
+            . Html::escape((string) $this->t('Media path: @path', ['@path' => $media_info['media_path']]))
+            . '">' . $media_name . '</span>';
+        }
+
         if (!$media_info['media_exists']) {
           $totals['missing_media']++;
-        }
-        if (empty($media_info['files'])) {
-          $totals['no_file']++;
+          $anomalies[] = [
+            'album' => $album_label,
+            'delta' => $media_info['delta'],
+            'media_id' => $media_info['media_id'],
+            'media_name' => ['data' => ['#markup' => '❌ ' . $media_name]],
+            'problem' => $this->t('Broken reference (media missing)'),
+            'file' => '-',
+          ];
           continue;
         }
+
+        if (empty($media_info['files'])) {
+          $totals['no_file']++;
+          $anomalies[] = [
+            'album' => $album_label,
+            'delta' => $media_info['delta'],
+            'media_id' => $media_info['media_id'],
+            'media_name' => ['data' => ['#markup' => '⚠️ ' . $media_name]],
+            'problem' => $this->t('Media without file'),
+            'file' => '-',
+          ];
+          continue;
+        }
+
         foreach ($media_info['files'] as $file_info) {
-          if (!$file_info['exists']) {
-            $totals['missing_files']++;
+          if ($file_info['exists']) {
+            continue;
           }
+          $totals['missing_files']++;
+          $file_markup = '<span class="media-album-av-tip" title="'
+            . Html::escape((string) $this->t('File path: @uri', ['@uri' => $file_info['uri']]))
+            . '">' . Html::escape($file_info['filename']) . '</span>';
+          if (!empty($file_info['size'])) {
+            $file_markup .= ' <small>(' . Html::escape($file_info['size']) . ')</small>';
+          }
+          $file_markup .= '<br><small class="media-album-av-path">'
+            . Html::escape($file_info['uri']) . '</small>';
+          $anomalies[] = [
+            'album' => $album_label,
+            'delta' => $media_info['delta'],
+            'media_id' => $media_info['media_id'],
+            'media_name' => ['data' => ['#markup' => '❌ ' . $media_name]],
+            'problem' => $this->t('Missing file'),
+            'file' => ['data' => ['#markup' => $file_markup]],
+          ];
         }
       }
     }
@@ -88,8 +141,44 @@ class MediaAlbumAvCheckForm extends FormBase {
       . '</p>';
 
     $form['intro'] = [
-      '#markup' => '<p>' . $this->t('This form displays all media album references with their status and file information. Hover a name to see its full path.') . '</p>' . $summary,
+      '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
     ];
+
+    $anomaly_count = count($anomalies);
+    $form['anomalies'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Anomalies (@count)', ['@count' => $anomaly_count]),
+      '#open' => TRUE,
+      '#attributes' => [
+        'class' => array_merge(
+          ['media-album-av-anomalies'],
+          $anomaly_count ? ['has-issues'] : []
+        ),
+      ],
+    ];
+    if ($anomaly_count) {
+      $form['anomalies']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'album' => $this->t('Album'),
+          'delta' => $this->t('Delta'),
+          'media_id' => $this->t('Media ID'),
+          'media_name' => $this->t('Media Name'),
+          'problem' => $this->t('Problem'),
+          'file' => $this->t('File'),
+        ],
+        '#rows' => $anomalies,
+        '#attributes' => [
+          'class' => ['media-album-av-check-table', 'media-album-av-anomalies-table'],
+        ],
+      ];
+    }
+    else {
+      $form['anomalies']['status'] = [
+        '#markup' => '<p class="media-album-av-summary"><strong>✅ '
+        . $this->t('No anomaly detected.') . '</strong></p>',
+      ];
+    }
 
     foreach ($albums as $nid => $album_data) {
       $form["album_$nid"] = [
@@ -159,7 +248,7 @@ class MediaAlbumAvCheckForm extends FormBase {
           'media_name' => [
             'data' => [
               '#markup' => $status_icon . ' <span class="media-album-av-tip" title="' . implode("\n", $tooltip) . '">'
-                . Html::escape($media_info['media_name']) . '</span>',
+              . Html::escape($media_info['media_name']) . '</span>',
             ],
           ],
           'media_path' => [

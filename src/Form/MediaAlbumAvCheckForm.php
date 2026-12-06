@@ -432,13 +432,18 @@ class MediaAlbumAvCheckForm extends FormBase {
 
   /**
    * Batch operation: run selected checks album by album.
+   *
+   * NOTE: $context['sandbox'] is wiped between batch OPERATIONS, so partial
+   * results must accumulate in $context['results'] (which persists).
    */
   public function checkAlbumsBatch(array $selected, array &$context): void {
     $nids = $context['results']['nids'] ?? [];
     if (empty($context['sandbox'])) {
       $context['sandbox']['progress'] = 0;
       $context['sandbox']['max'] = count($nids);
-      $context['sandbox']['albums'] = [];
+    }
+    if (!isset($context['results']['albums'])) {
+      $context['results']['albums'] = [];
     }
 
     $limit = 5;
@@ -449,7 +454,7 @@ class MediaAlbumAvCheckForm extends FormBase {
     foreach ($slice as $nid) {
       $album_data = $this->checker->getAlbumDetails((int) $nid, $selected);
       if ($album_data) {
-        $context['sandbox']['albums'][$nid] = $album_data;
+        $context['results']['albums'][$nid] = $album_data;
       }
     }
 
@@ -461,8 +466,10 @@ class MediaAlbumAvCheckForm extends FormBase {
    * Batch operation: finalize results.
    */
   public function finishCheckBatch(array $selected, array &$context): void {
-    $context['results']['albums'] = $context['sandbox']['albums'] ?? [];
     $context['results']['selected'] = $selected;
+    if (!isset($context['results']['albums'])) {
+      $context['results']['albums'] = [];
+    }
     $context['finished'] = 1;
   }
 

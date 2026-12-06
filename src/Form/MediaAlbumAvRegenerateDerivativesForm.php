@@ -203,8 +203,11 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       ->setInitMessage($this->t('Starting...'))
       ->setProgressMessage($this->t('Processed @current out of @total.'))
       ->setErrorMessage($this->t('An error occurred.'))
-      ->setOperations($operations)
       ->setFinishCallback([$this, 'batchFinished']);
+
+    foreach ($operations as $operation) {
+      $batch->addOperation(...$operation);
+    }
 
     batch_set($batch->toArray());
     $form_state->setRebuild(TRUE);

@@ -9,6 +9,7 @@ use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
+use Drupal\views\Views;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -709,6 +710,30 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
+   * Get default image style IDs from the fancybox gallery view configuration.
+   *
+   * @return array
+   *   Array with 'image_style' and 'thumbnail_style' keys.
+   */
+  protected function getDefaultStylesFromView(): array {
+    $defaults = ['image_style' => 'media_album_av', 'thumbnail_style' => 'medium'];
+    $view = Views::getView('media_album_av');
+    if (!$view) {
+      return $defaults;
+    }
+    $view->setDisplay('media_album_av');
+    $style_options = $view->display_handler->getOption('style');
+    $options = $style_options['options']['image'] ?? [];
+    if (isset($options['image_full_style']) && $options['image_full_style']) {
+      $defaults['image_style'] = $options['image_full_style'];
+    }
+    if (isset($options['image_thumbnail_style']) && $options['image_thumbnail_style']) {
+      $defaults['thumbnail_style'] = $options['image_thumbnail_style'];
+    }
+    return $defaults;
+  }
+
+  /**
    * Get the available media storage location options.
    *
    * "Album S3" (albumav://) is only offered when the Media Album S3 module is
@@ -782,7 +807,8 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
-   * Read default grouping options from the node content type field defaults.
+   * Read default grouping options from the node content type field defaults,
+   * falling back to the fancybox gallery view configuration.
    *
    * @param string $content_type
    *   Content type machine name.
@@ -799,6 +825,11 @@ class CreateAlbumForm extends FormBase {
       'image_style' => '',
       'thumbnail_style' => '',
     ];
+
+    // First, get view-level defaults as base fallback.
+    $view_defaults = $this->getDefaultStylesFromView();
+    $defaults['image_style'] = $view_defaults['image_style'];
+    $defaults['thumbnail_style'] = $view_defaults['thumbnail_style'];
 
     $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
     if (empty($field_definitions[$grouping_field])) {
@@ -817,14 +848,14 @@ class CreateAlbumForm extends FormBase {
           continue;
         }
         foreach (array_keys($defaults) as $key) {
-          if (array_key_exists($key, $decoded)) {
+          if (array_key_exists($key, $decoded) && $decoded[$key] !== '') {
             $defaults[$key] = (string) $decoded[$key];
           }
         }
       }
     }
     catch (\Exception $e) {
-      // Keep empty defaults when field default values are not readable.
+      // Keep view defaults when field default values are not readable.
     }
 
     return $defaults;

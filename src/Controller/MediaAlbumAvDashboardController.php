@@ -137,6 +137,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         // masque le bouton quand l'URL est vide.
         'hierarchy_url' => $this->moduleHandler()->moduleExists('grouping_hierarchy_ui') ? $this->albumActionUrl($account, 'grouping_hierarchy_ui.album_modal', ['node' => $nid]) : '',
         'videos_url' => $this->albumActionUrl($account, 'media_album_av.videos', [], ['album' => $nid]),
+        'regenerate_derivatives_url' => $this->albumActionUrl($account, 'media_album_av.regenerate_derivatives', [], ['album' => $nid]),
       ];
     }
 

@@ -25,7 +25,7 @@ services:
 
   media_album_av.derivatives_maintenance:
     class: Drupal\media_album_av\Service\MediaAlbumAvDerivativesMaintenance
-    arguments: ['@entity_type.manager']
+    arguments: ['@entity_type.manager', '@?media_album_s3.derivative_generator']
 
   media_album_av.storage_migration:
     class: Drupal\media_album_av\Service\MediaAlbumAvStorageMigration

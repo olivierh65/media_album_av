@@ -2,20 +2,20 @@
 
 namespace Drupal\media_album_av\Form;
 
-use Drupal\Core\Batch\BatchBuilder;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\File\FileSystemInterface;
-use Drupal\Core\Form\FormBase;
-use Drupal\Core\Form\FormStateInterface;
-use Drupal\image\Entity\ImageStyle;
-use Drupal\image\ImageStyleInterface;
-use Drupal\media_album_s3\Service\ThumbnailStorage;
-use Drupal\image\ImageFactory;
-use Drupal\Core\File\FileUrlGeneratorInterface;
-use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
-use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
-use Symfony\Component\DependencyInjection\ContainerInterface;
-use Drupal\Core\Entity\EntityTypeManagerInterface as EntityTypeManagerInterfaceAlias;
+  use Drupal\Core\Batch\BatchBuilder;
+  use Drupal\Core\Entity\EntityTypeManagerInterface;
+  use Drupal\Core\File\FileSystemInterface;
+  use Drupal\Core\Form\FormBase;
+  use Drupal\Core\Form\FormStateInterface;
+  use Drupal\image\Entity\ImageStyle;
+  use Drupal\image\ImageStyleInterface;
+  use Drupal\media_album_s3\Service\ThumbnailStorage;
+  use Drupal\Core\Image\ImageFactory;
+  use Drupal\Core\File\FileUrlGeneratorInterface;
+  use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
+  use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+  use Symfony\Component\DependencyInjection\ContainerInterface;
+  use Drupal\Core\Entity\EntityTypeManagerInterface as EntityTypeManagerInterfaceAlias;
 
 /**
  * Form to regenerate image style derivatives for album media.
@@ -46,7 +46,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   /**
    * The image factory.
    *
-   * @var \Drupal\image\ImageFactory
+   * @var \Drupal\Core\Image\ImageFactory
    */
   protected $imageFactory;
 

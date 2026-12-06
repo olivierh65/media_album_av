@@ -946,3 +946,42 @@ function media_album_av_update_10310(): string {
   }
   return t('Log levels already configured; nothing to do.');
 }
+
+/**
+ * Restores the installed schema data of the album media field.
+ *
+ * Some environments upgraded through an early version of updates 10305/10306
+ * and ended up with the physical field tables present but the
+ * "entity.storage_schema.sql" key-value entry missing. The entity definition
+ * update manager compares the current field schema against that entry, so it
+ * keeps reporting node.field_media_album_av_media as mismatched forever, even
+ * though the database columns are correct. Updating the field storage
+ * definition repopulates the missing schema data.
+ */
+function media_album_av_update_10311(): string {
+  $entity_type = 'node';
+  $field_name = 'field_media_album_av_media';
+  $schema_key = "$entity_type.field_schema_data.$field_name";
+
+  $installed_schema = \Drupal::keyValue('entity.storage_schema.sql')->get($schema_key);
+  if (!empty($installed_schema)) {
+    return t('Installed schema data for @field is already present; nothing to do.', ['@field' => $field_name]);
+  }
+
+  $field_storage = \Drupal::entityTypeManager()
+    ->getStorage('field_storage_config')
+    ->load("$entity_type.$field_name");
+  if (!$field_storage) {
+    return t('Field storage @field not found; cannot restore its schema data.', ['@field' => $field_name]);
+  }
+
+  \Drupal::service('entity.definition_update_manager')
+    ->updateFieldStorageDefinition($field_storage);
+
+  $installed_schema = \Drupal::keyValue('entity.storage_schema.sql')->get($schema_key);
+  if (empty($installed_schema)) {
+    return t('Unable to restore the installed schema data for @field.', ['@field' => $field_name]);
+  }
+
+  return t('Restored the installed schema data for @field.', ['@field' => $field_name]);
+}

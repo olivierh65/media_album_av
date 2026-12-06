@@ -268,6 +268,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
                   'fid' => $file->id(),
                   'uri' => $source_uri,
                   'filename' => $file->getFilename(),
+                  'album_id' => (int) $nid,
                 ];
               }
             }
@@ -331,18 +332,21 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       try {
         $source_uri = $media_file['uri'];
         $fid = $media_file['fid'];
+        $album_id = $media_file['album_id'] ?? NULL;
+
+        // Résolution album par album : le stockage (local vs S3) dépend
+        // de l'album propriétaire du fichier.
+        $derivative_uri = $this->thumbnailStorage->getDerivativeUri($style, $source_uri, $album_id);
 
         if ($force) {
           // Delete existing derivative if it exists.
-          $derivative_uri = $this->thumbnailStorage->getDerivativeUri($style, $source_uri);
-          if ($this->fileSystem->exists($derivative_uri)) {
-            $this->fileSystem->delete($derivative_uri);
+          if (file_exists($derivative_uri)) {
+            @unlink($derivative_uri);
           }
         }
 
         // Check if derivative exists.
-        $derivative_uri = $this->thumbnailStorage->getDerivativeUri($style, $source_uri);
-        if (!$this->fileSystem->exists($derivative_uri)) {
+        if (!file_exists($derivative_uri)) {
           // Generate derivative.
           $image = $this->imageFactory->get($source_uri);
           if ($image->isValid()) {

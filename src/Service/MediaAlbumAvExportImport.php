@@ -8,6 +8,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
+use Drupal\media_album_av_common\Service\MediaSaver;
 use Drupal\node\NodeInterface;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
@@ -235,7 +236,10 @@ class MediaAlbumAvExportImport {
       return $result;
     }
 
-    $entry = $this->exportMedia($media, $manifest['destination'] . '/files', $manifest['term_paths'] ?? []);
+    // If no_files is set in the manifest, skip copying actual source/thumbnail
+    // files but still export the media metadata (fields, taxonomy, etc.).
+    $no_files = $manifest['no_files'] ?? FALSE;
+    $entry = $this->exportMedia($media, $manifest['destination'] . '/files', $manifest['term_paths'] ?? [], $no_files);
     if ($entry === NULL) {
       $result['errors']++;
       return $result;
@@ -243,7 +247,10 @@ class MediaAlbumAvExportImport {
 
     $manifest['medias'][] = $entry;
     $result['medias']++;
-    $result['files'] += count($entry['files']);
+    // Don't count file copies when no_files is set.
+    if (!$no_files) {
+      $result['files'] += count($entry['files']);
+    }
     return $result;
   }
 
@@ -702,7 +709,7 @@ class MediaAlbumAvExportImport {
       }
     }
     $result['terms'] = count($manifest['terms'] ?? []);
-    $media = $this->importMedia($entry, rtrim($extract_dir, '/') . '/files', $target_scheme, $tid_map);
+    $media = $this->importMedia($entry, rtrim($extract_dir, '/') . '/files', $target_scheme, $tid_map, (bool)($manifest['no_files'] ?? FALSE));
     if ($media instanceof MediaInterface) {
       $mid_map[$entry['mid']] = $media->id();
       $result['medias']++;
@@ -1588,7 +1595,7 @@ class MediaAlbumAvExportImport {
    * @return array
    *   Statistics: terms_created, medias, files, errors, nid.
    */
-  public function importAlbum(string $source, string $target_scheme = 'private'): array {
+  public function importAlbum(string $source, string $target_scheme = 'private', bool $no_files = FALSE): array {
     $stats = ['terms_created' => 0, 'medias' => 0, 'files' => 0, 'errors' => 0, 'nid' => 0];
     $manifest_path = rtrim($source, '/') . '/manifest.json';
     if (!file_exists($manifest_path)) {
@@ -1618,7 +1625,7 @@ class MediaAlbumAvExportImport {
     // Recreate medias.
     $mid_map = [];
     foreach ($manifest['medias'] ?? [] as $media_entry) {
-      $media = $this->importMedia($media_entry, rtrim($source, '/') . '/files', $target_scheme, $tid_map);
+      $media = $this->importMedia($media_entry, rtrim($source, '/') . '/files', $target_scheme, $tid_map, $no_files);
       if ($media instanceof MediaInterface) {
         $mid_map[$media_entry['mid']] = $media->id();
         $stats['medias']++;
@@ -1671,8 +1678,24 @@ class MediaAlbumAvExportImport {
 
   /**
    * Exports a media entity with its attributes and files.
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   Media entity to export.
+   * @param string $files_dir
+   *   Directory URI (under the export destination) where source files will be
+   *   copied. Useful to pass a subdirectory (e.g. "files").
+   * @param array $term_paths
+   *   Term paths for taxonomy remapping.
+   * @param bool $skip_files
+   *   If TRUE, skip copying source files and thumbnails; only metadata is
+   *   exported. Useful for small "references only" exports.
+   *
+   * @return array|null
+   *   An entry array with keys: mid, bundle, name, status, source_field,
+   *   fields, and optionally 'files' with relative paths. Returns NULL when
+   *   the source file cannot be found and $skip_files is FALSE.
    */
-  protected function exportMedia(MediaInterface $media, string $files_dir, array $term_paths): ?array {
+  protected function exportMedia(MediaInterface $media, string $files_dir, array $term_paths, bool $skip_files = FALSE): ?array {
     $source_config = $media->getSource()->getConfiguration();
     $source_field = $source_config['source_field'] ?? NULL;
     if (!$source_field || !$media->hasField($source_field) || $media->get($source_field)->isEmpty()) {
@@ -1689,6 +1712,7 @@ class MediaAlbumAvExportImport {
       'files' => [],
     ];
 
+    // Export non-source fields (taxonomy, etc.).
     foreach ($media->getFields() as $field_name => $field) {
       if ($field_name === $source_field || $field_name === 'thumbnail') {
         continue;
@@ -1699,31 +1723,41 @@ class MediaAlbumAvExportImport {
       $entry['fields'][$field_name] = $this->exportFieldValues($media, $field_name);
     }
 
-    // Copy source file.
+    // Source file: copy it, or simply record the planned relative path when
+    // skip_files is set (so the import side can reconstruct the target URI
+    // even though the file is not in the package).
     /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
     $item = $media->get($source_field)->first();
     $file = $item ? $item->entity : NULL;
-    if ($file instanceof FileInterface && file_exists($file->getFileUri())) {
+      if ($file instanceof FileInterface) {
       $relative = 'source-' . $media->id() . '-' . basename($file->getFileUri());
-      if (@copy($file->getFileUri(), $files_dir . '/' . $relative)) {
+      if ($skip_files) {
+        $entry['files']['source'] = $relative;
+      }
+      elseif (file_exists($file->getFileUri()) && @copy($file->getFileUri(), $files_dir . '/' . $relative)) {
         $entry['files']['source'] = $relative;
       }
     }
 
-    // Copy thumbnail file.
+    // Thumbnail file: copy it, or record planned path when skip_files is set.
     if ($media->hasField('thumbnail') && !$media->get('thumbnail')->isEmpty()) {
       /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $thumb_item */
       $thumb_item = $media->get('thumbnail')->first();
       $thumbnail = $thumb_item ? $thumb_item->entity : NULL;
-      if ($thumbnail instanceof FileInterface && file_exists($thumbnail->getFileUri())) {
+      if ($thumbnail instanceof FileInterface) {
         $relative = 'thumbnail-' . $media->id() . '-' . basename($thumbnail->getFileUri());
-        if (@copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
+        if ($skip_files) {
+          $entry['files']['thumbnail'] = $relative;
+        }
+        elseif (file_exists($thumbnail->getFileUri()) && @copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
           $entry['files']['thumbnail'] = $relative;
         }
       }
     }
 
-    if (empty($entry['files']['source'])) {
+    // If source file is missing and not skipping, return NULL to indicate
+    // this media cannot be exported without its source file.
+    if (!$skip_files && empty($entry['files']['source'])) {
       return NULL;
     }
 
@@ -1868,7 +1902,79 @@ class MediaAlbumAvExportImport {
    * Heavy work happens outside entity save transactions, so presave hooks
    * must not redo it (see media_album_s3_module_implements_alter()).
    */
-  protected function importMedia(array $entry, string $files_dir, string $target_scheme, array $tid_map): ?MediaInterface {
+  protected function importMedia(array $entry, string $files_dir, string $target_scheme, array $tid_map, bool $no_files = FALSE): ?MediaInterface {
+    $saver = \Drupal::service('media_album_av_common.media_saver');
+    $source_field = $entry['source_field'] ?? $saver->resolveSourceField($entry['bundle'] ?? '');
+
+    // No-files mode: the source file is absent from the package. Recreate the
+    // media entity with metadata only (no source file reference), so that the
+    // album structure is recreated. Source files should be copied manually on
+    // the target site later (same relative paths as at export). A target URI
+    // is reconstructed from the planned source path recorded at export so
+    // that idempotent re-import works once the file is present.
+    if ($no_files) {
+      $subdir = $this->resolveImportSubdir($entry);
+      $planned = $entry['files']['source'] ?? '';
+      $orig_name = preg_replace('/^source-\d+-/', '', basename($planned));
+      if ($orig_name === '' || $orig_name === NULL) {
+        $orig_name = basename($planned);
+      }
+      $target_uri = ($orig_name !== '' && $orig_name !== NULL)
+        ? $target_scheme . '://' . $subdir . '/' . $orig_name
+        : '';
+
+      // Idempotence: reuse an existing media/file for the same target URI.
+      if ($target_uri !== '') {
+        $existing_file = $saver->loadFileByUri($target_uri);
+        if ($existing_file) {
+          $existing_media = $saver->loadMediaByFile((int) $existing_file->id(), (string) $source_field);
+          if ($existing_media) {
+            return $existing_media;
+          }
+        }
+      }
+
+      $fields = [];
+      foreach ($entry['fields'] ?? [] as $field_name => $values) {
+        $fields[$field_name] = $this->remapFieldValues($values, $tid_map);
+      }
+
+      // Create metadata-only media (no source file reference).
+      $media_values = [
+        'bundle' => $entry['bundle'],
+        'name' => $entry['name'],
+        'status' => $entry['status'] ? 1 : 0,
+      ];
+      $media = $this->entityTypeManager->getStorage('media')->create($media_values);
+      foreach ($fields as $field_name => $field_values) {
+        if ($field_name === 'thumbnail' || !$media->hasField($field_name)) {
+          continue;
+        }
+        try {
+          $media->set($field_name, $field_values);
+        }
+        catch (\Throwable $e) {
+        }
+      }
+      try {
+        // Suppress source-reading presave hooks (EXIF orientation, media
+        // thumbnails, etc.) because this media has no source file yet and
+        // their File::load(NULL) logic would crash.
+        MediaSaver::$suppressSourceReadHooks = TRUE;
+        try {
+          $media->save();
+        }
+        finally {
+          MediaSaver::$suppressSourceReadHooks = FALSE;
+        }
+      }
+      catch (\Exception $e) {
+        return NULL;
+      }
+      return $media;
+    }
+
+    // Legacy path: source file must be present in the package directory.
     $source_path = $files_dir . '/' . ($entry['files']['source'] ?? '');
     if (!file_exists($source_path)) {
       return NULL;
@@ -1888,8 +1994,6 @@ class MediaAlbumAvExportImport {
     // Idempotence : si le fichier existe déjà (réimport), réutiliser son
     // entité au lieu de dupliquer. Le média existant pointant dessus est
     // également réutilisé. Délégué au service commun media_saver.
-    $saver = \Drupal::service('media_album_av_common.media_saver');
-    $source_field = $entry['source_field'] ?? $saver->resolveSourceField($entry['bundle'] ?? '');
     $existing_file = $saver->loadFileByUri($target_uri);
     if ($existing_file) {
       $existing_media = $saver->loadMediaByFile((int) $existing_file->id(), (string) $source_field);

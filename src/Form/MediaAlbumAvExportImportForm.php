@@ -94,6 +94,13 @@ class MediaAlbumAvExportImportForm extends FormBase {
       '#description' => $this->t('If checked, the browser starts downloading the archive(s) as soon as the export batch finishes. With split archives, downloads start one after another.'),
     ];
 
+    $form['export']['no_files'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Export media references only (do not copy source files)'),
+      '#default_value' => FALSE,
+      '#description' => $this->t('If checked, only the manifest (album structure, media metadata, taxonomy terms) is exported — no source files are copied into the package. The archive contains manifest.json only and is very small. You will need to copy the source files manually to the target site before import, or add them manually after import.'),
+    ];
+
     $form['export']['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Export album'),
@@ -249,6 +256,13 @@ class MediaAlbumAvExportImportForm extends FormBase {
       '#required' => TRUE,
     ];
 
+    $form['import']['no_files'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Import media references only (skip missing source files)'),
+      '#default_value' => FALSE,
+      '#description' => $this->t('If checked, media entries without source files in the package are imported as media entities without file references (metadata only). The source files should be copied manually later, then the media file references can be set.'),
+    ];
+
     $form['import']['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Import album'),
@@ -290,6 +304,10 @@ class MediaAlbumAvExportImportForm extends FormBase {
       $this->messenger()->addError($this->t('Could not prepare the export package.'));
       return;
     }
+
+    // Export option: no files (media references only).
+    $no_files = (bool) $form_state->getValue('no_files');
+    $manifest['no_files'] = $no_files;
 
     $operations = [];
     foreach ($manifest['mids'] as $mid) {

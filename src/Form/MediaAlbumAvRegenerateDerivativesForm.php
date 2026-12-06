@@ -291,7 +291,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   /**
    * Batch operation: regenerate derivatives for a specific style.
    */
-  public function regenerateStyleDerivativesBatch(array &$context, string $style_id, bool $force, int $limit): void {
+  public function regenerateStyleDerivativesBatch(string $style_id, bool $force, int $limit, array &$context): void {
     if (empty($context['sandbox'])) {
       $context['sandbox']['progress'] = 0;
       $context['sandbox']['current'] = 0;

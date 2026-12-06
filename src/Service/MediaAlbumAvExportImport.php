@@ -1729,7 +1729,7 @@ class MediaAlbumAvExportImport {
     /** @var \Drupal\Core\Field\EntityReferenceFieldItemInterface $item */
     $item = $media->get($source_field)->first();
     $file = $item ? $item->entity : NULL;
-      if ($file instanceof FileInterface) {
+    if ($file instanceof FileInterface) {
       $relative = 'source-' . $media->id() . '-' . basename($file->getFileUri());
       if ($skip_files) {
         $entry['files']['source'] = $relative;
@@ -1906,12 +1906,12 @@ class MediaAlbumAvExportImport {
     $saver = \Drupal::service('media_album_av_common.media_saver');
     $source_field = $entry['source_field'] ?? $saver->resolveSourceField($entry['bundle'] ?? '');
 
-    // No-files mode: the source file is absent from the package. Recreate the
-    // media entity with metadata only (no source file reference), so that the
-    // album structure is recreated. Source files should be copied manually on
-    // the target site later (same relative paths as at export). A target URI
-    // is reconstructed from the planned source path recorded at export so
-    // that idempotent re-import works once the file is present.
+    // No-files mode: the binary is NOT in the package, but we still create the
+    // File entity pointing to the planned target URI ("as if it existed"). The
+    // file is expected to be copied manually later to that exact location
+    // (same relative directory, different storage root). The media references
+    // that fid, so once the binary is present the media resolves through
+    // loadFileByUri()/the source plugin exactly like a normal media.
     if ($no_files) {
       $subdir = $this->resolveImportSubdir($entry);
       $planned = $entry['files']['source'] ?? '';
@@ -1939,15 +1939,37 @@ class MediaAlbumAvExportImport {
         $fields[$field_name] = $this->remapFieldValues($values, $tid_map);
       }
 
-      // Create metadata-only media (no source file reference).
-      $media_values = [
+      // Create the source File entity for the planned target URI, even though
+      // the binary is not present on disk yet. The file will be "found" by URI
+      // once it is copied to that location (same relative path, other root).
+      $file = NULL;
+      if ($target_uri !== '') {
+        $file = \Drupal\file\Entity\File::create([
+          'uri' => $target_uri,
+          'status' => 1,
+        ]);
+        try {
+          $file->save();
+        }
+        catch (\Exception $e) {
+          $file = NULL;
+        }
+      }
+
+      // Create the media entity and link the source field to the file fid.
+      $media = $this->entityTypeManager->getStorage('media')->create([
         'bundle' => $entry['bundle'],
         'name' => $entry['name'],
         'status' => $entry['status'] ? 1 : 0,
-      ];
-      $media = $this->entityTypeManager->getStorage('media')->create($media_values);
+      ]);
+      if ($file instanceof FileInterface && $source_field !== '' && $media->hasField($source_field)) {
+        $media->set($source_field, [
+          'target_id' => (int) $file->id(),
+          'alt' => $entry['name'],
+        ]);
+      }
       foreach ($fields as $field_name => $field_values) {
-        if ($field_name === 'thumbnail' || !$media->hasField($field_name)) {
+        if ($field_name === 'thumbnail' || $field_name === $source_field || !$media->hasField($field_name)) {
           continue;
         }
         try {
@@ -1957,9 +1979,9 @@ class MediaAlbumAvExportImport {
         }
       }
       try {
-        // Suppress source-reading presave hooks (EXIF orientation, media
-        // thumbnails, etc.) because this media has no source file yet and
-        // their File::load(NULL) logic would crash.
+        // Suppress source-reading presave hooks (EXIF orientation, thumbnails,
+        // etc.) because the file is not on disk yet and their
+        // File::load()->getFileUri() logic would crash.
         MediaSaver::$suppressSourceReadHooks = TRUE;
         try {
           $media->save();

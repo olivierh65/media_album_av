@@ -446,7 +446,16 @@ class MediaAlbumAvStorageMigration {
       }
 
       $destination_uri = $this->fileSystem->getDestinationFilename($destination_uri, FileExists::Replace);
-      $this->fileSystem->move($temp_uri, $destination_uri, FileExists::Replace);
+      // BUG-10 : ne jamais retourner TRUE si le déplacement a échoué, sinon
+      // l'entité fichier pointerait vers un objet inexistant.
+      $moved = $this->fileSystem->move($temp_uri, $destination_uri, FileExists::Replace);
+      if (!$moved) {
+        $this->logger->error('Could not move @temp to @dest while migrating a file.', [
+          '@temp' => $temp_uri,
+          '@dest' => $destination_uri,
+        ]);
+        return FALSE;
+      }
       return TRUE;
     }
     catch (\Exception $e) {

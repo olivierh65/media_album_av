@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av\Form;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Url;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormBase;
@@ -244,7 +245,7 @@ class AlbumTaxonomyManagerForm extends FormBase {
 
       $html .= '<li class="term-item">';
       $html .= '<div class="term-header">';
-      $html .= '<span class="term-name">' . $term->getName() . '</span>';
+      $html .= '<span class="term-name">' . Html::escape($term->getName()) . '</span>';
       $html .= '<div class="term-actions">';
       $html .= '<a href="' . $edit_url . '" class="button button-small" target="_blank">' . $this->t('Edit') . '</a>';
       $html .= '<a href="' . $delete_url . '" class="button button-small" target="_blank">' . $this->t('Delete') . '</a>';

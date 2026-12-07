@@ -6,6 +6,13 @@
   'use strict';
 
   /**
+   * Returns the CSRF token injected via drupalSettings (SEC-1).
+   */
+  function avCsrfToken() {
+    return (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+  }
+
+  /**
    * Initialize taxonomy manager modal.
    */
   Drupal.behaviors.mediaAlbumAvTaxonomyManagerModal = {
@@ -131,6 +138,7 @@
             url: '/admin/content/media-album/taxonomy/move-term',
             type: 'POST',
             contentType: 'application/json',
+            headers: { 'X-CSRF-Token': avCsrfToken() },
             data: JSON.stringify({
               term_id: nodeId,
               parent_id: newParentId,
@@ -223,6 +231,7 @@
         type: 'POST',
         data: JSON.stringify(data),
         contentType: 'application/json',
+        headers: { 'X-CSRF-Token': avCsrfToken() },
         success: function (response) {
           addBtn.prop('disabled', false).text(Drupal.t('Add Term'));
 
@@ -303,6 +312,7 @@
       url: deleteUrl,
       type: 'POST',
       contentType: 'application/json',
+      headers: { 'X-CSRF-Token': avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
       }),

@@ -9,6 +9,13 @@
   "use strict";
 
   /**
+   * Returns the CSRF token injected via drupalSettings (SEC-1).
+   */
+  function avCsrfToken() {
+    return (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || "";
+  }
+
+  /**
    * Initialize inline taxonomy managers.
    */
   Drupal.behaviors.mediaAlbumAvTaxonomyManagerInline = {
@@ -499,6 +506,7 @@
             url: "/admin/media_album_av_common/directory/move-term",
             type: "POST",
             contentType: "application/json",
+            headers: { "X-CSRF-Token": avCsrfToken() },
             data: JSON.stringify({
               term_id: nodeId,
               parent_id: newParentId,
@@ -786,6 +794,7 @@
       url: url,
       type: "POST",
       contentType: "application/json",
+      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         name: name,
         description: description,
@@ -842,6 +851,7 @@
       url: url,
       type: "POST",
       contentType: "application/json",
+      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
         name: name,
@@ -886,6 +896,7 @@
       url: url,
       type: "POST",
       contentType: "application/json",
+      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
       }),

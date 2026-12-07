@@ -62,6 +62,8 @@ class ExportUploadController extends ControllerBase {
    * When complete, "uri" is the final temporary://album-import/... URI.
    */
   public function upload(Request $request): JsonResponse {
+    // SEC-3 : endpoint state-changing (écriture de fichiers) => CSRF requis.
+    $this->assertCsrf($request);
     @set_time_limit(0);
     $data = json_decode($request->getContent(), TRUE);
     if (!is_array($data)) {
@@ -260,6 +262,18 @@ class ExportUploadController extends ControllerBase {
       return new JsonResponse($out);
     }
     return new JsonResponse($out);
+  }
+
+  /**
+   * Checks the X-CSRF-Token header for state-changing endpoints.
+   *
+   * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+   */
+  protected function assertCsrf(Request $request): void {
+    $token = (string) $request->headers->get('X-CSRF-Token', '');
+    if ($token === '' || !\Drupal::csrfToken()->validate($token)) {
+      throw new AccessDeniedHttpException('Invalid or missing CSRF token.');
+    }
   }
 
   /**

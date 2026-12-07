@@ -40,6 +40,9 @@ class ExportDownloadController extends ControllerBase {
    */
   public function download(Request $request): BinaryFileResponse {
     $realpath = $this->resolvePath($request);
+    // SEC-8 : un utilisateur ne peut télécharger que les archives listées
+    // dans SON tempstore (donc exportées par lui).
+    $this->assertOwnedDownload($request);
 
     // Pas de limite de temps pour les archives de plusieurs Go.
     @set_time_limit(0);
@@ -75,6 +78,7 @@ class ExportDownloadController extends ControllerBase {
    */
   public function probe(Request $request): JsonResponse {
     $realpath = $this->resolvePath($request);
+    $this->assertOwnedDownload($request);
     return new JsonResponse([
       'name' => basename($realpath),
       'size' => filesize($realpath),
@@ -119,7 +123,10 @@ class ExportDownloadController extends ControllerBase {
 
   /**
    * Marks the export download for a given file as done (auto-download
-   * suppression). Expects ?file=<relative path> in the query string.
+   * suppression). POST ?file=<relative path> + X-CSRF-Token header.
+   *
+   * SEC-2/SEC-4 : state-changing endpoint => POST + CSRF token.
+   * SEC-8 : only the owner's own tempstore entries may be updated.
    *
    * @param \Symfony\Component\HttpFoundation\Request $request
    *   Request with ?file=<relative path inside private://album-export>.
@@ -128,12 +135,14 @@ class ExportDownloadController extends ControllerBase {
    *   {"ok": true} on success.
    */
   public function done(Request $request): JsonResponse {
-    $relative = (string) $request->query->get('file', '');
+    $this->assertCsrf($request);
+
+    $relative = trim((string) $request->query->get('file', ''), "/");
     // Confinement strict.
-    $relative = trim($relative, "/");
     if ($relative === '' || strpos($relative, '..') !== FALSE || strpos($relative, ':') !== FALSE || $relative[0] === '.') {
       return new JsonResponse(['ok' => FALSE], 400);
     }
+    $this->assertOwnedDownload($request);
 
     $tempstore = \Drupal::service('tempstore.private')->get('media_album_av');
     $downloads = $tempstore->get('export_downloads') ?? [];
@@ -148,11 +157,45 @@ class ExportDownloadController extends ControllerBase {
 
     if (!empty($downloads)) {
       $tempstore->set('export_downloads', $downloads);
-    } else {
+    }
+    else {
       $tempstore->delete('export_downloads');
     }
 
     return new JsonResponse(['ok' => TRUE]);
+  }
+
+  /**
+   * Checks the X-CSRF-Token header for state-changing endpoints.
+   *
+   * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+   */
+  protected function assertCsrf(Request $request): void {
+    $token = (string) $request->headers->get('X-CSRF-Token', '');
+    if ($token === '' || !\Drupal::csrfToken()->validate($token)) {
+      throw new AccessDeniedHttpException('Invalid or missing CSRF token.');
+    }
+  }
+
+  /**
+   * Ensures the requested file belongs to the current user's export list.
+   *
+   * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+   */
+  protected function assertOwnedDownload(Request $request): void {
+    $relative = trim((string) $request->query->get('file', ''), '/');
+    $downloads = \Drupal::service('tempstore.private')->get('media_album_av')->get('export_downloads') ?? [];
+    $uid = (int) \Drupal::currentUser()->id();
+    foreach ($downloads as $download) {
+      // Le tempstore.private est déjà scopé par utilisateur : la présence de
+      // l'entrée prouve la propriété. Le uid (ajouté aux nouveaux exports)
+      // est vérifié en plus quand il existe.
+      if (($download['relative'] ?? NULL) === $relative
+        && (!array_key_exists('uid', $download) || (int) $download['uid'] === $uid)) {
+        return;
+      }
+    }
+    throw new AccessDeniedHttpException('Download not owned by the current user.');
   }
 
 }

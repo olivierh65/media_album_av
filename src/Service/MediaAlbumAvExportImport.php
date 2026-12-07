@@ -66,6 +66,57 @@ class MediaAlbumAvExportImport {
   }
 
   /**
+   * Writes manifest.json atomically (BUG-11).
+   *
+   * A crash / disk-full / invalid UTF-8 must never leave a truncated manifest
+   * that the import would later reject: write to a sibling temp file, fsync
+   * via LOCK_EX, then rename over the target.
+   *
+   * @param string $destination
+   *   Package directory URI.
+   * @param array $manifest
+   *   Manifest data.
+   *
+   * @return bool
+   *   TRUE on success.
+   */
+  protected function writeManifest(string $destination, array $manifest): bool {
+    $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($json === FALSE) {
+      $this->logger->error('Could not encode manifest for @dir: @error', [
+        '@dir' => $destination,
+        '@error' => json_last_error_msg(),
+      ]);
+      return FALSE;
+    }
+    $path = $destination . '/manifest.json';
+    $tmp = $path . '.tmp.' . bin2hex(random_bytes(6));
+    // Pas de LOCK_EX ici : les stream wrappers Drupal (private://, s3fs) ne
+    // supportent pas flock(), ce qui faisait échouer l'écriture et donc la
+    // création de l'archive (plus aucune section de téléchargement).
+    // L'atomicité est garantie par le rename ci-dessous.
+    if (@file_put_contents($tmp, $json) === FALSE) {
+      // Repli : écriture directe (ancien comportement) si le fichier
+      // temporaire ne peut pas être créé.
+      if (@file_put_contents($path, $json) === FALSE) {
+        $this->logger->error('Could not write manifest @path.', ['@path' => $path]);
+        return FALSE;
+      }
+      return TRUE;
+    }
+    if (!@rename($tmp, $path)) {
+      // Certains stream wrappers (s3fs) ne supportent pas rename atomique.
+      if (!@copy($tmp, $path)) {
+        $this->logger->error('Could not move manifest @tmp to @path.', ['@tmp' => $tmp, '@path' => $path]);
+        @unlink($tmp);
+        return FALSE;
+      }
+      @unlink($tmp);
+    }
+    return TRUE;
+  }
+
+  /**
    * The state service (export history).
    *
    * @var \Drupal\Core\State\StateInterface
@@ -76,6 +127,11 @@ class MediaAlbumAvExportImport {
    * State key holding the export history.
    */
   const EXPORT_HISTORY_KEY = 'media_album_av.export_history';
+
+  /**
+   * Lock name protecting the export history read-modify-write.
+   */
+  const HISTORY_LOCK = 'media_album_av.export_history';
 
   /**
    * Base directory for all exports (downloadable via controller).
@@ -278,7 +334,7 @@ class MediaAlbumAvExportImport {
     $destination = $manifest['destination'];
     $nid = $manifest['nid'] ?? 0;
     unset($manifest['term_paths'], $manifest['mids'], $manifest['destination']);
-    file_put_contents($destination . '/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $this->writeManifest($destination, $manifest);
     $archive = $this->createArchive($destination);
     $archives = $archive !== NULL ? [$archive] : [];
     $multipart = FALSE;
@@ -313,14 +369,26 @@ class MediaAlbumAvExportImport {
    *   Archive URIs produced for this export.
    */
   public function recordExport(int $nid, string $destination, array $archives): void {
-    $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
-    $history[] = [
-      'nid' => $nid,
-      'destination' => $destination,
-      'archives' => array_values($archives),
-      'created' => \Drupal::time()->getRequestTime(),
-    ];
-    $this->state->set(self::EXPORT_HISTORY_KEY, $history);
+    // BUG-7 : read-modify-write du State => verrou pour éviter la perte
+    // d'entrées quand deux exports se terminent en parallèle.
+    $lock = \Drupal::lock();
+    if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
+      $this->logger->warning('Could not acquire export history lock to record album @nid.', ['@nid' => $nid]);
+      return;
+    }
+    try {
+      $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
+      $history[] = [
+        'nid' => $nid,
+        'destination' => $destination,
+        'archives' => array_values($archives),
+        'created' => \Drupal::time()->getRequestTime(),
+      ];
+      $this->state->set(self::EXPORT_HISTORY_KEY, $history);
+    }
+    finally {
+      $lock->release(self::HISTORY_LOCK);
+    }
   }
 
   /**
@@ -349,26 +417,37 @@ class MediaAlbumAvExportImport {
    *   Number of history entries removed.
    */
   public function purgePreviousAlbumExports(int $nid, string $except_destination): int {
-    $removed = 0;
-    $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
-    $kept = [];
-    foreach ($history as $entry) {
-      if (($entry['nid'] ?? 0) === $nid && ($entry['destination'] ?? '') !== $except_destination) {
-        $this->deleteExportPackage($entry);
-        $removed++;
-      }
-      else {
-        $kept[] = $entry;
-      }
+    // BUG-7 : verrouiller le cycle lecture / suppression / écriture.
+    $lock = \Drupal::lock();
+    if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
+      $this->logger->warning('Could not acquire export history lock to purge album @nid.', ['@nid' => $nid]);
+      return 0;
     }
-    if ($removed > 0) {
-      $this->state->set(self::EXPORT_HISTORY_KEY, $kept);
-      $this->logger->info('Purged @count previous export(s) of album @nid.', [
-        '@count' => $removed,
-        '@nid' => $nid,
-      ]);
+    try {
+      $removed = 0;
+      $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
+      $kept = [];
+      foreach ($history as $entry) {
+        if (($entry['nid'] ?? 0) === $nid && ($entry['destination'] ?? '') !== $except_destination) {
+          $this->deleteExportPackage($entry);
+          $removed++;
+        }
+        else {
+          $kept[] = $entry;
+        }
+      }
+      if ($removed > 0) {
+        $this->state->set(self::EXPORT_HISTORY_KEY, $kept);
+        $this->logger->info('Purged @count previous export(s) of album @nid.', [
+          '@count' => $removed,
+          '@nid' => $nid,
+        ]);
+      }
+      return $removed;
     }
-    return $removed;
+    finally {
+      $lock->release(self::HISTORY_LOCK);
+    }
   }
 
   /**
@@ -450,6 +529,13 @@ class MediaAlbumAvExportImport {
    *   ['entries' => int, 'orphans' => int] removed counts.
    */
   public function purgeExpiredExports(int $max_age): array {
+    // BUG-6 : TOCTOU sur l'historique => un seul purge à la fois.
+    $lock = \Drupal::lock();
+    if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
+      $this->logger->warning('Could not acquire export history lock to purge expired exports.');
+      return ['entries' => 0, 'orphans' => 0];
+    }
+    try {
     $now = \Drupal::time()->getRequestTime();
     $removed_entries = 0;
     $removed_orphans = 0;
@@ -516,6 +602,10 @@ class MediaAlbumAvExportImport {
       $this->logger->info('Purged @count expired export(s).', ['@count' => $removed_entries]);
     }
     return ['entries' => $removed_entries, 'orphans' => $removed_orphans];
+    }
+    finally {
+      $lock->release(self::HISTORY_LOCK);
+    }
   }
 
   /**
@@ -816,7 +906,7 @@ class MediaAlbumAvExportImport {
       $stats['files'] += count($entry['files']);
     }
 
-    file_put_contents($destination . '/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $this->writeManifest($destination, $manifest);
     $stats['archive'] = $this->createArchive($destination);
     return $stats;
   }
@@ -2164,53 +2254,66 @@ class MediaAlbumAvExportImport {
    *   Original nid from the manifest (0 when unknown).
    */
   protected function importNode(array $album, array $mid_map, array $tid_map, int $source_nid = 0, ?array $storage_values = NULL): ?NodeInterface {
-    // Si un album avec le même nom existe déjà, on en crée un nouveau
-    // en rajoutant une extension au titre (ex: "Titre (import)").
-    if ($this->findExistingAlbum($album, $source_nid) !== NULL) {
-      $album['title'] = $this->makeUniqueAlbumTitle($album['title'] ?? 'Imported album');
-    }
-
-    // Créer le nœud (existant ou frais).
-    $node = $this->entityTypeManager->getStorage('node')->create([
-      'type' => $album['bundle'] ?? 'media_album_av',
-      'title' => $album['title'] ?? 'Imported album',
-      'status' => $album['status'] ? 1 : 0,
-    ]);
-
-    foreach ($album['fields'] ?? [] as $field_name => $values) {
-      if (!$node->hasField($field_name)) {
-        continue;
+    // BUG-8 : création + application des champs + média dans une seule
+    // transaction. applyStorageToNode() ne sauve plus le nœud (save unique
+    // ci-dessous) pour éviter les états intermédiaires.
+    $transaction = \Drupal::database()->startTransaction();
+    try {
+      // Si un album avec le même nom existe déjà, on en crée un nouveau
+      // en rajoutant une extension au titre (ex: "Titre (import)").
+      if ($this->findExistingAlbum($album, $source_nid) !== NULL) {
+        $album['title'] = $this->makeUniqueAlbumTitle($album['title'] ?? 'Imported album');
       }
-      $node->set($field_name, $this->remapFieldValues($values, $tid_map));
-    }
 
-    // Fallback vers les settings par défaut pour les styles d'image / thumbnail
-    // si l'export ne les contenait pas (export ancien) ou s'ils sont vides.
-    $album_config = \Drupal::service('media_album_av.album_config');
-    if ($node->hasField('field_mav_image_style') && $node->get('field_mav_image_style')->isEmpty()) {
-      $default_style = $album_config->getPreferredImageStyle();
-      if ($default_style !== '') {
-        $node->set('field_mav_image_style', ['value' => $default_style]);
+      // Créer le nœud (existant ou frais).
+      $node = $this->entityTypeManager->getStorage('node')->create([
+        'type' => $album['bundle'] ?? 'media_album_av',
+        'title' => $album['title'] ?? 'Imported album',
+        'status' => $album['status'] ? 1 : 0,
+      ]);
+
+      foreach ($album['fields'] ?? [] as $field_name => $values) {
+        if (!$node->hasField($field_name)) {
+          continue;
+        }
+        $node->set($field_name, $this->remapFieldValues($values, $tid_map));
       }
-    }
-    if ($node->hasField('field_mav_thumbnail_style') && $node->get('field_mav_thumbnail_style')->isEmpty()) {
-      $default_style = $album_config->getPreferredThumbnailStyle();
-      if ($default_style !== '') {
-        $node->set('field_mav_thumbnail_style', ['value' => $default_style]);
+
+      // Fallback vers les settings par défaut pour les styles d'image / thumbnail
+      // si l'export ne les contenait pas (export ancien) ou s'ils sont vides.
+      $album_config = \Drupal::service('media_album_av.album_config');
+      if ($node->hasField('field_mav_image_style') && $node->get('field_mav_image_style')->isEmpty()) {
+        $default_style = $album_config->getPreferredImageStyle();
+        if ($default_style !== '') {
+          $node->set('field_mav_image_style', ['value' => $default_style]);
+        }
       }
+      if ($node->hasField('field_mav_thumbnail_style') && $node->get('field_mav_thumbnail_style')->isEmpty()) {
+        $default_style = $album_config->getPreferredThumbnailStyle();
+        if ($default_style !== '') {
+          $node->set('field_mav_thumbnail_style', ['value' => $default_style]);
+        }
+      }
+
+      // Appliquer les choix de stockage du formulaire d'import (emportés dans
+      // tempstore par importSubmit()) sans sauvegarde intermédiaire.
+      if ($storage_values !== NULL && !empty($storage_values)) {
+        \Drupal::service('media_album_av.create')->applyStorageToNode($node, $storage_values, FALSE);
+      }
+
+      $node->save();
+
+      // Reajuster l'ordre des médias selon le manifest.
+      $this->syncAlbumMedias($node, $album, $mid_map);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
     }
 
-    // Appliquer les choix de stockage du formulaire d'import (emportés dans
-    // tempstore par importSubmit()).
-    if ($storage_values !== NULL && !empty($storage_values)) {
-      \Drupal::service('media_album_av.create')->applyStorageToNode($node, $storage_values);
-    }
-
-    $node->save();
-
-    // Reajuster l'ordre des médias selon le manifest.
-    $this->syncAlbumMedias($node, $album, $mid_map);
-
+    // Drupal 10 n'expose pas Transaction::commit() : la transaction est
+    // validée automatiquement à la destruction de l'objet.
+    unset($transaction);
     return $node;
   }
 

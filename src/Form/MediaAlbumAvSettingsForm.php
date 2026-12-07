@@ -463,7 +463,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         '#type' => 'select',
         '#title' => $this->t('Select author field'),
         '#options' => ['' => $this->t('- None -')] + $field_options,
-        '#default_value' => $config->get('author_fields.' . $media_type_id . '.field_name') . '|' . $media_type_id ?? $this->getDefaultAuthorField($media_type_id) . '|' . $media_type_id ?? '',
+        // BUG-1 : l'ancien code utilisait `$value . '|' . $id ?? $fallback`,
+        // où ?? a une précédence plus faible que la concaténation : le
+        // fallback n'était jamais utilisé et la config valait '|media_type'.
+        '#default_value' => $this->defaultTaxonomyField('author_fields', $media_type_id, $this->getDefaultAuthorField($media_type_id)),
         '#description' => $this->t('Select the field to use as author for this media type.'),
       ];
 
@@ -518,8 +521,8 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         '#type' => 'select',
         '#title' => $this->t('Category field'),
         '#options' => $taxonomy_field_options,
-        '#default_value' => $config->get('category_fields.' . $media_type_id . '.field_name') . '|' . $media_type_id ??
-        $this->getDefaultCategoryField($media_type_id) . '|' . $media_type_id ?? '',
+        // BUG-1 : même bug de précédence ?? que pour les champs auteur.
+        '#default_value' => $this->defaultTaxonomyField('category_fields', $media_type_id, $this->getDefaultCategoryField($media_type_id)),
         '#description' => $this->t('Taxonomy field used as "Category" for this media type.'),
       ];
 
@@ -537,6 +540,28 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     }
 
     return parent::buildForm($form, $form_state);
+  }
+
+  /**
+   * Builds a "field|media_type" select default without ?? precedence bugs.
+   *
+   * @param string $group
+   *   Config group: "author_fields" or "category_fields".
+   * @param string $media_type_id
+   *   The media type ID.
+   * @param string $default_field
+   *   Fallback field name when the config is empty.
+   *
+   * @return string
+   *   The value matching an option key, or '' for "- None -".
+   */
+  private function defaultTaxonomyField(string $group, string $media_type_id, string $default_field): string {
+    $field = (string) $this->config('media_album_av.settings')
+      ->get($group . '.' . $media_type_id . '.field_name');
+    if ($field === '') {
+      $field = $default_field;
+    }
+    return $field !== '' ? $field . '|' . $media_type_id : '';
   }
 
   /**

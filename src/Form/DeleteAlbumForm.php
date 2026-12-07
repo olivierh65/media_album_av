@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av\Form;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -116,7 +117,7 @@ class DeleteAlbumForm extends FormBase {
     ];
 
     $form['album_info']['title'] = [
-      '#markup' => '<p><strong>' . $this->t('Title:') . '</strong> ' . $this->album->label() . '</p>',
+      '#markup' => '<p><strong>' . $this->t('Title:') . '</strong> ' . Html::escape($this->album->label()) . '</p>',
     ];
 
     $form['album_info']['nid'] = [

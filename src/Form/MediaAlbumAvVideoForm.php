@@ -48,6 +48,9 @@ class MediaAlbumAvVideoForm extends FormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     $form['#tree'] = TRUE;
+    // BUG-19 : ce formulaire dépend de l'état des fichiers / médias. Ne pas
+    // le mettre en cache plutôt que d'invalider tout le render cache.
+    $form['#cache']['max-age'] = 0;
     $rows = $this->scanVideos();
 
     // Scinde en 2 listes : anomalies (à corriger) vs conformes (OK).
@@ -88,7 +91,11 @@ class MediaAlbumAvVideoForm extends FormBase {
           ];
         }
       }
-      catch (\Throwable) {
+      catch (\Throwable $e) {
+        \Drupal::logger('media_album_av')->warning('Could not load album @nid for video filter: @error', [
+          '@nid' => $album_nid,
+          '@error' => $e->getMessage(),
+        ]);
       }
     }
 
@@ -270,7 +277,11 @@ class MediaAlbumAvVideoForm extends FormBase {
           try {
             $checked = (bool) $media->get('field_media_album_av_video_check')->value;
           }
-          catch (\Throwable) {
+          catch (\Throwable $e) {
+            \Drupal::logger('media_album_av')->warning('Could not read video check flag for media @mid: @error', [
+              '@mid' => $mid,
+              '@error' => $e->getMessage(),
+            ]);
           }
         }
       }
@@ -286,7 +297,11 @@ class MediaAlbumAvVideoForm extends FormBase {
       try {
         $preview_url = \Drupal::service('file_url_generator')->generateString($uri);
       }
-      catch (\Throwable) {
+      catch (\Throwable $e) {
+        \Drupal::logger('media_album_av')->warning('Could not generate preview URL for @uri: @error', [
+          '@uri' => $uri,
+          '@error' => $e->getMessage(),
+        ]);
       }
       // Sans diagnostic lourd ici (pas de téléchargement à l'affichage) :
       // - flag posé → conforme connu (Conformes) ;
@@ -341,7 +356,10 @@ class MediaAlbumAvVideoForm extends FormBase {
         }
       }
     }
-    catch (\Throwable) {
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Could not resolve file IDs for album filter: @error', [
+        '@error' => $e->getMessage(),
+      ]);
     }
     return $out;
   }
@@ -359,7 +377,11 @@ class MediaAlbumAvVideoForm extends FormBase {
         ->execute();
       return $mids ? (int) reset($mids) : NULL;
     }
-    catch (\Throwable) {
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Could not find media for file @fid: @error', [
+        '@fid' => $fid,
+        '@error' => $e->getMessage(),
+      ]);
       return NULL;
     }
   }
@@ -610,7 +632,11 @@ class MediaAlbumAvVideoForm extends FormBase {
         $mid = (int) reset($mids);
       }
     }
-    catch (\Throwable) {
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Could not find media for verified file @fid: @error', [
+        '@fid' => $fid,
+        '@error' => $e->getMessage(),
+      ]);
     }
     if ($ok) {
       static::setVerified($fid, TRUE);
@@ -902,16 +928,20 @@ class MediaAlbumAvVideoForm extends FormBase {
     $label = $file->getFilename() . ' (fid ' . $fid . ')';
     if (is_file($tmp) && $done) {
       $context['message'] = t('Envoi de @f…', ['@f' => $label]);
-      try {
-        \Drupal::service('file_system')->copy($tmp, $uri, \Drupal\Core\File\FileExists::Replace);
-        $file->setSize(filesize($tmp));
-        $file->save();
-        // Vérifie le résultat uploadé (faststart + lisible) avant de poser
-        // le flag : un remux/transcode "réussi" peut rester non conforme
-        // (ex. encodeur de fallback, moov toujours en fin).
-        $saver = \Drupal::service('media_album_av_common.media_saver');
-        $probe = $saver->probeVideo($tmp);
-        if ($probe['probe'] && $probe['browser_readable'] && $probe['faststart']) {
+      $saver = \Drupal::service('media_album_av_common.media_saver');
+      // BUG-4 : prober le fichier LOCAL avant d'écraser l'original. Si le
+      // ré-encodage reste non conforme, l'objet S3 d'origine est préservé.
+      $probe = $saver->probeVideo($tmp);
+      if (!($probe['probe'] && $probe['browser_readable'] && $probe['faststart'])) {
+        $context['results']['failed'][] = $label . ' : toujours non conforme après traitement';
+      }
+      else {
+        try {
+          if (!\Drupal::service('file_system')->copy($tmp, $uri, \Drupal\Core\File\FileExists::Replace)) {
+            throw new \RuntimeException('Could not copy the fixed file over the original.');
+          }
+          $file->setSize(filesize($tmp));
+          $file->save();
           // Fichier corrigé et conforme : mémorise l'état par fid (couvre
           // aussi les fichiers sans média) puis pose le flag sur le média lié.
           static::setVerified($fid, TRUE);
@@ -930,18 +960,17 @@ class MediaAlbumAvVideoForm extends FormBase {
               $saver->markVideoChecked($mid);
             }
           }
-          catch (\Throwable) {
+          catch (\Throwable $e) {
+            \Drupal::logger('media_album_av')->warning('Could not refresh thumbnail for media file @fid: @error', [
+              '@fid' => $fid,
+              '@error' => $e->getMessage(),
+            ]);
           }
           $context['results']['fixed'][] = $label;
         }
-        else {
-          // Fichier ré-écrit mais toujours non conforme : ne pas le compter
-          // comme corrigé (sinon il resterait en anomalie sans explication).
-          $context['results']['failed'][] = $label . ' : toujours non conforme après traitement';
+        catch (\Throwable $e) {
+          $context['results']['failed'][] = $label . ' : ' . $e->getMessage();
         }
-      }
-      catch (\Throwable $e) {
-        $context['results']['failed'][] = $label . ' : ' . $e->getMessage();
       }
     }
     elseif (is_file($tmp)) {
@@ -1015,10 +1044,8 @@ class MediaAlbumAvVideoForm extends FormBase {
     if (count($failed) > 10) {
       $messenger->addError(t('… et @n autres échecs.', ['@n' => count($failed) - 10]));
     }
-    // Force le re-scan à l'affichage suivant : le batch redirige vers le
-    // formulaire, mais sans max-age=0 le render cache resservirait l'ancien
-    // diagnostic (anomalies déjà corrigées encore affichées).
-    \Drupal::service('cache.render')->invalidateAll();
+    // BUG-19 : le re-scan est garanti par #cache['max-age'] = 0 posé dans
+    // buildForm(). On n'invalide plus tout le render cache du site.
   }
 
 }

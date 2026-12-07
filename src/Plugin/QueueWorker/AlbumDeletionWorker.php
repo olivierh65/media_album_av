@@ -121,6 +121,14 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
       // Delete media entities and files if requested.
       if ($delete_media && !empty($media_to_delete)) {
         foreach ($media_to_delete as $media) {
+          // BUG-14 : ne jamais détruire un média partagé avec un autre album.
+          if ($this->isMediaUsedByOtherAlbums((int) $media->id(), (int) $album_nid)) {
+            $stats['media_skipped'] = ($stats['media_skipped'] ?? 0) + 1;
+            $this->loggerFactory->get('media_album_av')->notice('Skipped deletion of media @mid: still referenced by another album.', [
+              '@mid' => $media->id(),
+            ]);
+            continue;
+          }
           try {
             if ($delete_files) {
               // Delete files associated with media.
@@ -148,6 +156,8 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
 
       // Delete the album node.
       $album->delete();
+      // Succès : réinitialiser le compteur de tentatives (BUG-15).
+      \Drupal::state()->delete('media_album_av.deletion_attempts.' . $album_nid);
 
       // Log result.
       if (!empty($stats['errors'])) {
@@ -172,8 +182,53 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
         '@nid' => $album_nid,
         '@error' => $e->getMessage(),
       ]);
+      // BUG-15 : borner les tentatives pour éviter une boucle infinie.
+      $attempt_key = 'media_album_av.deletion_attempts.' . $album_nid;
+      $attempts = (int) \Drupal::state()->get($attempt_key, 0) + 1;
+      \Drupal::state()->set($attempt_key, $attempts);
+      if ($attempts >= 3) {
+        \Drupal::state()->delete($attempt_key);
+        $this->loggerFactory->get('media_album_av')->error('Album deletion dropped after @attempts attempts for @title (NID @nid).', [
+          '@attempts' => $attempts,
+          '@title' => $album_title,
+          '@nid' => $album_nid,
+        ]);
+        return;
+      }
       // Requeue the item for retry.
       throw new RequeueException();
+    }
+  }
+
+  /**
+   * Checks whether a media is still referenced by another album node.
+   *
+   * @param int $mid
+   *   Media ID.
+   * @param int $exclude_nid
+   *   Album being deleted (excluded from the search).
+   *
+   * @return bool
+   *   TRUE when another album references the media (or when the check fails:
+   *   conservative default prevents data loss).
+   */
+  protected function isMediaUsedByOtherAlbums(int $mid, int $exclude_nid): bool {
+    try {
+      $nids = $this->entityTypeManager->getStorage('node')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('type', 'media_album_av')
+        ->condition('field_media_album_av_media', $mid)
+        ->condition('nid', $exclude_nid, '<>')
+        ->range(0, 1)
+        ->execute();
+      return !empty($nids);
+    }
+    catch (\Exception $e) {
+      $this->loggerFactory->get('media_album_av')->error('Cross-album reference check failed for media @mid: @error', [
+        '@mid' => $mid,
+        '@error' => $e->getMessage(),
+      ]);
+      return TRUE;
     }
   }
 

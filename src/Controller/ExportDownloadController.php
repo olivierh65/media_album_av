@@ -117,4 +117,42 @@ class ExportDownloadController extends ControllerBase {
     return $realpath;
   }
 
+  /**
+   * Marks the export download for a given file as done (auto-download
+   * suppression). Expects ?file=<relative path> in the query string.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   Request with ?file=<relative path inside private://album-export>.
+   *
+   * @return \Symfony\Component\HttpFoundation\JsonResponse
+   *   {"ok": true} on success.
+   */
+  public function done(Request $request): JsonResponse {
+    $relative = (string) $request->query->get('file', '');
+    // Confinement strict.
+    $relative = trim($relative, "/");
+    if ($relative === '' || strpos($relative, '..') !== FALSE || strpos($relative, ':') !== FALSE || $relative[0] === '.') {
+      return new JsonResponse(['ok' => FALSE], 400);
+    }
+
+    $tempstore = \Drupal::service('tempstore.private')->get('media_album_av');
+    $downloads = $tempstore->get('export_downloads') ?? [];
+
+    foreach ($downloads as &$download) {
+      if ($download['relative'] === $relative) {
+        $download['done'] = TRUE;
+        break;
+      }
+    }
+    unset($download);
+
+    if (!empty($downloads)) {
+      $tempstore->set('export_downloads', $downloads);
+    } else {
+      $tempstore->delete('export_downloads');
+    }
+
+    return new JsonResponse(['ok' => TRUE]);
+  }
+
 }

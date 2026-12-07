@@ -47,3 +47,7 @@ services:
     class: Drupal\media_album_av\Routing\RouteSubscriber
     tags:
       - { name: event_subscriber }
+
+  media_album_av.create:
+    class: Drupal\media_album_av\Service\MediaAlbumAvCreateService
+    arguments: ['@config.factory', '@entity_field.manager']

@@ -6,6 +6,7 @@ use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Link;
 use Drupal\Core\Url;
+use Drupal\media_album_av\Service\MediaAlbumAvCreateService;
 use Drupal\media_album_av\Service\MediaAlbumAvExportImport;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -22,10 +23,18 @@ class MediaAlbumAvExportImportForm extends FormBase {
   protected $exportImport;
 
   /**
+   * The album create service.
+   *
+   * @var \Drupal\media_album_av\Service\MediaAlbumAvCreateService
+   */
+  protected $albumCreate;
+
+  /**
    * Constructs a MediaAlbumAvExportImportForm object.
    */
-  public function __construct(MediaAlbumAvExportImport $export_import) {
+  public function __construct(MediaAlbumAvExportImport $export_import, MediaAlbumAvCreateService $album_create) {
     $this->exportImport = $export_import;
+    $this->albumCreate = $album_create;
   }
 
   /**
@@ -33,7 +42,8 @@ class MediaAlbumAvExportImportForm extends FormBase {
    */
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('media_album_av.export_import')
+      $container->get('media_album_av.export_import'),
+      $container->get('media_album_av.create'),
     );
   }
 
@@ -94,6 +104,13 @@ class MediaAlbumAvExportImportForm extends FormBase {
       '#description' => $this->t('If checked, the browser starts downloading the archive(s) as soon as the export batch finishes. With split archives, downloads start one after another.'),
     ];
 
+    $form['export']['no_files'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Export media references only (do not copy source files)'),
+      '#default_value' => FALSE,
+      '#description' => $this->t('If checked, only the manifest (album structure, media metadata, taxonomy terms) is exported — no source files are copied into the package. The archive contains manifest.json only and is very small. You will need to copy the source files manually to the target site before import, or add them manually after import.'),
+    ];
+
     $form['export']['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Export album'),
@@ -133,6 +150,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
         $js_files[] = [
           'url' => $url_string,
           'name' => $download['label'],
+          'relative' => $download['relative'],
           // Taille en octets pour la progression (le libellé formaté reste affiché).
           'size' => $download['bytes'] ?? 0,
         ];
@@ -239,14 +257,27 @@ class MediaAlbumAvExportImportForm extends FormBase {
 
     $form['import']['target_scheme'] = [
       '#type' => 'select',
-      '#title' => $this->t('Target storage'),
-      '#options' => [
-        'albumav' => $this->t('Albumav (albumav://)'),
-        'private' => $this->t('Private files (private://)'),
-        'public' => $this->t('Public files (public://)'),
-      ],
-      '#default_value' => 'private',
+      '#title' => $this->t('Storage location'),
+      '#options' => $this->albumCreate->getStorageLocationOptions(),
+      '#default_value' => $this->albumCreate->getPreferredStorageLocation(),
       '#required' => TRUE,
+      '#description' => $this->t('Where media files are stored for the imported album.'),
+    ];
+
+    $form['import']['thumbnail_storage'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Derivatives storage location'),
+      '#options' => $this->albumCreate->getThumbnailStorageOptions(),
+      '#default_value' => $this->albumCreate->getPreferredThumbnailStorage(),
+      '#required' => FALSE,
+      '#description' => $this->t('Where generated thumbnails and image style derivatives for the imported album are stored.'),
+    ];
+
+    $form['import']['no_files'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Import media references only (skip missing source files)'),
+      '#default_value' => FALSE,
+      '#description' => $this->t('If checked, media entries without source files in the package are imported as media entities without file references (metadata only). The source files should be copied manually later, then the media file references can be set.'),
     ];
 
     $form['import']['submit'] = [
@@ -290,6 +321,10 @@ class MediaAlbumAvExportImportForm extends FormBase {
       $this->messenger()->addError($this->t('Could not prepare the export package.'));
       return;
     }
+
+    // Export option: no files (media references only).
+    $no_files = (bool) $form_state->getValue('no_files');
+    $manifest['no_files'] = $no_files;
 
     $operations = [];
     foreach ($manifest['mids'] as $mid) {
@@ -453,6 +488,20 @@ class MediaAlbumAvExportImportForm extends FormBase {
         $valid[] = $download;
       }
     }
+    // Si tous les fichiers sont marqués 'done', on désactive le mode auto.
+    $all_done = TRUE;
+    foreach ($valid as $download) {
+      if (empty($download['done'])) {
+        $all_done = FALSE;
+        break;
+      }
+    }
+    if ($all_done) {
+      foreach ($valid as &$download) {
+        $download['auto'] = FALSE;
+      }
+      unset($download);
+    }
     return $valid;
   }
 
@@ -601,6 +650,21 @@ class MediaAlbumAvExportImportForm extends FormBase {
     }
     catch (\Exception $e) {
     }
+
+    // Stockez les choix de stockage faits par l'utilisateur sur le formulaire
+    // (emplacement source + stockage des dérivés) pour qu'ils soient appliqués
+    // à l'album créé lors de finishImport() (tempstore traverse les
+    // requêtes du batch qui reconstruisent le formulaire).
+    $storage_values = [
+      'storage_location' => (string) ($form_state->getValue('target_scheme') ?? ''),
+      'thumbnail_storage' => (string) ($form_state->getValue('thumbnail_storage') ?? ''),
+    ];
+    try {
+      \Drupal::service('tempstore.private')->get('media_album_av')->set('import_storage', $storage_values);
+    }
+    catch (\Exception $e) {
+    }
+
     $operations = [
       [
         [static::class, 'assembleImportPackage'],
@@ -802,7 +866,18 @@ class MediaAlbumAvExportImportForm extends FormBase {
     $service = \Drupal::service('media_album_av.export_import');
     $mid_map = $context['results']['mid_map'] ?? [];
     unset($context['results']['mid_map']);
-    $final = $service->finalizeImportFromDir($extract_dir, $mid_map);
+
+    // Appliquer les choix de stockage du formulaire d'import (emportés dans
+    // tempstore par importSubmit()).
+    $storage_values = [];
+    try {
+      $storage_values = \Drupal::service('tempstore.private')->get('media_album_av')->get('import_storage') ?? [];
+    }
+    catch (\Exception $e) {
+    }
+    $storage_values = array_filter($storage_values) ?: NULL;
+
+    $final = $service->finalizeImportFromDir($extract_dir, $mid_map, $storage_values);
     $context['results']['nid'] = $final['nid'];
     $context['results']['stats']['errors'] += $final['errors'];
   }

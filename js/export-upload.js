@@ -14,6 +14,27 @@
 (function (Drupal, drupalSettings) {
   'use strict';
 
+  // Jeton CSRF mis en cache pour la durée de la page. Si drupalSettings ne le
+  // contient pas (page/JS en cache), on le récupère via /session/token.
+  var csrfTokenPromise = null;
+
+  function getCsrfToken(cfg) {
+    var direct = (cfg && cfg.csrfToken)
+      || (typeof drupalSettings !== 'undefined'
+        && drupalSettings.mediaAlbumAvSecurity
+        && drupalSettings.mediaAlbumAvSecurity.csrfToken)
+      || '';
+    if (direct) {
+      return Promise.resolve(direct);
+    }
+    if (!csrfTokenPromise) {
+      csrfTokenPromise = fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
+        .then(function (resp) { return resp.ok ? resp.text() : ''; })
+        .catch(function () { return ''; });
+    }
+    return csrfTokenPromise;
+  }
+
   var CHUNK_SIZE = 8 * 1024 * 1024;
 
   function fmtBytes(n) {
@@ -415,18 +436,24 @@
               }
               var end = Math.min(off + CHUNK_SIZE, file.size);
               return blobToBase64(file.slice(off, end)).then(function (b64) {
-                return fetch(cfg.uploadUrl, {
-                  method: 'POST',
-                  credentials: 'same-origin',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    token: token,
-                    name: file.name,
-                    scheme: currentScheme(),
-                    offset: off,
-                    total: file.size,
-                    chunk: b64
-                  })
+                return getCsrfToken(cfg).then(function (csrfToken) {
+                  return fetch(cfg.uploadUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      // SEC-3 : jeton CSRF obligatoire sur l'upload de chunks.
+                      'X-CSRF-Token': csrfToken
+                    },
+                    body: JSON.stringify({
+                      token: token,
+                      name: file.name,
+                      scheme: currentScheme(),
+                      offset: off,
+                      total: file.size,
+                      chunk: b64
+                    })
+                  });
                 }).then(function (resp) {
                   if (!resp.ok) {
                     throw new Error('HTTP ' + resp.status);

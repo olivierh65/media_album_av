@@ -515,6 +515,15 @@ function media_album_av_get_browser_initial_directory(): ?int {
  *   The page attachments array.
  */
 function media_album_av_page_attachments(array &$attachments): void {
+  // SEC-1 : fournir le jeton CSRF aux POST JSON de l'UI (taxonomy manager).
+  // Drupal n'ajoute pas de protection automatique aux routes JSON.
+  $attachments['#attached']['drupalSettings']['mediaAlbumAvSecurity'] = [
+    'csrfToken' => \Drupal::csrfToken()->get(),
+  ];
+  // Le jeton CSRF dépend de la session : ne pas servir une page mise en cache
+  // avec le jeton d'un autre utilisateur.
+  $attachments['#cache']['contexts'][] = 'session';
+
   $route = \Drupal::routeMatch()->getRouteName();
   if ($route !== 'system.batch_page' && $route !== 'system.batch_page.json') {
     return;

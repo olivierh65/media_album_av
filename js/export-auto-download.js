@@ -15,6 +15,27 @@
 (function (Drupal, drupalSettings) {
   'use strict';
 
+  // Jeton CSRF mis en cache pour la durée de la page. Si drupalSettings ne le
+  // contient pas (page/JS en cache), on le récupère via /session/token.
+  var csrfTokenPromise = null;
+
+  function getCsrfToken(cfg) {
+    var direct = (cfg && cfg.csrfToken)
+      || (typeof drupalSettings !== 'undefined'
+        && drupalSettings.mediaAlbumAvSecurity
+        && drupalSettings.mediaAlbumAvSecurity.csrfToken)
+      || '';
+    if (direct) {
+      return Promise.resolve(direct);
+    }
+    if (!csrfTokenPromise) {
+      csrfTokenPromise = fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
+        .then(function (resp) { return resp.ok ? resp.text() : ''; })
+        .catch(function () { return ''; });
+    }
+    return csrfTokenPromise;
+  }
+
   function fmtBytes(n) {
     if (!n || n <= 0) {
       return '0 B';
@@ -207,10 +228,16 @@
             setStatus(row, fmtBytes(out.loaded) + ' — ' + Drupal.t('Done ✓'), 'is-done');
 
             // Notifier le serveur que ce fichier est terminé (supprime les liens de téléchargement).
+            // SEC-2/SEC-4 : POST + jeton CSRF (endpoint state-changing).
             var relative = files[idx].relative;
-            fetch('/admin/content/media-album-av/export-done?file=' + encodeURIComponent(relative), {
-              method: 'GET',
-              credentials: 'same-origin'
+            var doneUrl = (cfg.doneUrl || '/admin/content/media-album-av/export-done')
+              + '?file=' + encodeURIComponent(relative);
+            getCsrfToken(cfg).then(function (csrfToken) {
+              return fetch(doneUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-CSRF-Token': csrfToken }
+              });
             }).then(function (resp) {
               if (resp.ok) {
                 return resp.json();

@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av\Form;
 
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Link;
@@ -30,11 +31,19 @@ class MediaAlbumAvExportImportForm extends FormBase {
   protected $albumCreate;
 
   /**
+   * The entity type manager.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   */
+  protected EntityTypeManagerInterface $entityTypeManager;
+
+  /**
    * Constructs a MediaAlbumAvExportImportForm object.
    */
-  public function __construct(MediaAlbumAvExportImport $export_import, MediaAlbumAvCreateService $album_create) {
+  public function __construct(MediaAlbumAvExportImport $export_import, MediaAlbumAvCreateService $album_create, EntityTypeManagerInterface $entity_type_manager) {
     $this->exportImport = $export_import;
     $this->albumCreate = $album_create;
+    $this->entityTypeManager = $entity_type_manager;
   }
 
   /**
@@ -44,6 +53,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
     return new static(
       $container->get('media_album_av.export_import'),
       $container->get('media_album_av.create'),
+      $container->get('entity_type.manager'),
     );
   }
 
@@ -174,6 +184,8 @@ class MediaAlbumAvExportImportForm extends FormBase {
           'files' => $js_files,
           'auto' => !empty($downloads[0]['auto']),
           'probeUrl' => Url::fromRoute('media_album_av.export_probe')->toString(),
+          'doneUrl' => Url::fromRoute('media_album_av.export_done')->toString(),
+          'csrfToken' => \Drupal::csrfToken()->get(),
         ];
       }
       if (!empty($downloads[0]['multipart'])) {
@@ -234,6 +246,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
     $form['#attached']['drupalSettings']['mediaAlbumAvImportUpload'] = [
       'statusUrl' => Url::fromRoute('media_album_av.export_upload_status')->toString(),
       'uploadUrl' => Url::fromRoute('media_album_av.export_upload')->toString(),
+      'csrfToken' => \Drupal::csrfToken()->get(),
     ];
     $form['#attached']['library'][] = 'media_album_av/export-upload';
 
@@ -312,6 +325,14 @@ class MediaAlbumAvExportImportForm extends FormBase {
       $this->messenger()->addError($this->t('Select an album and a destination directory.'));
       return;
     }
+    // SEC-9 : ne jamais faire confiance au nid posté (un POST forgé peut
+    // cibler n'importe quel album). Vérifier l'accès en lecture au nœud.
+    $album = $this->entityTypeManager->getStorage('node')->load($nid);
+    if (!$album || $album->bundle() !== 'media_album_av' || !$album->access('view')) {
+      $this->messenger()->addError($this->t('You are not allowed to export this album.'));
+      return;
+    }
+
     // Sécuriser : forcer l'export sous private://album-export (téléchargeable
     // via le contrôleur). temporary:// (/tmp) n'est pas servi par le web.
     $destination = $this->normalizeExportDestination($destination);
@@ -421,6 +442,8 @@ class MediaAlbumAvExportImportForm extends FormBase {
           'bytes' => $size,
           'multipart' => $multipart,
           'auto' => $auto_download,
+          // SEC-8 : propriétaire de l'archive (contrôlé au téléchargement).
+          'uid' => (int) \Drupal::currentUser()->id(),
         ];
       }
       if (!empty($downloads)) {
@@ -665,6 +688,12 @@ class MediaAlbumAvExportImportForm extends FormBase {
     catch (\Exception $e) {
     }
 
+    // BUG-5 : les opérations sont toutes déclarées ici, avant batch_set().
+    // La phase médias est UNE seule opération qui boucle sur ses médias via
+    // $context['sandbox'] (le sandbox est persisté par le batch entre les
+    // passages HTTP) : plus aucune manipulation des internals du batch
+    // (_batch_queue, $batch['sets'][...]['count'|'total']), qui cassaient
+    // silencieusement quand le format interne changeait.
     $operations = [
       [
         [static::class, 'assembleImportPackage'],
@@ -672,16 +701,18 @@ class MediaAlbumAvExportImportForm extends FormBase {
       ],
       [
         [static::class, 'extractImportPackage'],
-        [$staging_scheme, $target_scheme],
+        [$staging_scheme],
+      ],
+      [
+        [static::class, 'importMediaBatch'],
+        [$target_scheme],
+      ],
+      [
+        [static::class, 'finishImport'],
+        [],
       ],
     ];
 
-    // NOTE : tout l'import tient dans UN SEUL batch. L'opération d'extraction
-    // ajoute elle-même les opérations médias (processImportMedia +
-    // finishImport) via batch_get() — ajouter des opérations depuis le
-    // callback "finished" ne fonctionne PAS (le batch est déjà terminé, donc
-    // la phase médias ne s'exécutait jamais : aucun média, aucun node, aucun
-    // message → "l'import ne fait rien").
     batch_set([
       'title' => $this->t('Importing album package'),
       'operations' => $operations,
@@ -730,10 +761,12 @@ class MediaAlbumAvExportImportForm extends FormBase {
   }
 
   /**
-   * Batch operation: extracts the assembled .zip with progress, then queues
-   * the media import operations into the SAME running batch.
+   * Batch operation: extracts the assembled .zip with progress.
+   *
+   * It only records the extracted directory in $context['results']; the next
+   * declared operation (importMediaBatch) then consumes it.
    */
-  public static function extractImportPackage(string $staging_scheme, string $target_scheme, array &$context): void {
+  public static function extractImportPackage(string $staging_scheme, array &$context): void {
     if (!empty($context['results']['assemble_error'])) {
       $context['finished'] = 1;
       return;
@@ -745,17 +778,10 @@ class MediaAlbumAvExportImportForm extends FormBase {
       return;
     }
     if (substr($assembled, -4) !== '.zip' && !preg_match('/\.zip\.part\d+$/', $assembled)) {
-      // Déjà un dossier extrait : construire l'état d'import tout de suite.
-      $service = \Drupal::service('media_album_av.export_import');
-      $state = $service->prepareImportFromDirectory($assembled);
-      if ($state === NULL) {
-        $context['results']['assemble_error'] = TRUE;
-        $context['finished'] = 1;
-        return;
-      }
-      self::queueMediaImportOperations($state, $target_scheme);
+      // Déjà un dossier extrait : importMediaBatch() le consommera.
       $context['results']['extracted'] = $assembled;
       $context['finished'] = 1;
+      $context['message'] = t('Package directory ready.');
       return;
     }
     $service = \Drupal::service('media_album_av.export_import');
@@ -780,75 +806,62 @@ class MediaAlbumAvExportImportForm extends FormBase {
       $context['finished'] = 1;
       return;
     }
-    // Extraction terminée : préparer l'état et enfiler les médias.
-    $state = $service->prepareImportFromDirectory($extract_dir);
-    if ($state === NULL) {
-      $context['results']['assemble_error'] = TRUE;
-      $context['finished'] = 1;
-      return;
-    }
-    self::queueMediaImportOperations($state, $target_scheme);
+    // Extraction terminée : importMediaBatch() consommera le dossier.
     $context['results']['extracted'] = $extract_dir;
     $context['finished'] = 1;
     $context['message'] = t('Archive extracted.');
   }
 
   /**
-   * Appends the media import operations to the currently running batch.
+   * Batch operation: imports all media entries, one per sandbox iteration.
    *
-   * IMPORTANT : on ne passe JAMAIS $state (manifest complet, potentiellement
-   * plusieurs Mo) en argument des opérations : le batch sérialise TOUTES les
-   * opérations dans la table batch, et avec N médias × taille du manifest on
-   * dépasse max_allowed_packet → "MySQL server has gone away" au milieu de
-   * l'import. On ne passe que le dossier extrait + l'index ; chaque opération
-   * recharge le manifest depuis le disque (léger, mis en cache par l'OS).
+   * BUG-5 : the media phase is a single declared operation. It loops over the
+   * manifest on its own using $context['sandbox'] (persisted by the batch API
+   * between HTTP passes), instead of appending hidden operations to the batch
+   * queue and mutating $batch['sets'][...]['count'|'total'].
+   *
+   * Only scalar counters live in the sandbox: never the manifest (several MB)
+   * nor the extracted directory array, so the serialized batch stays small.
+   * Each iteration reloads the manifest from disk (OS page cache) through
+   * importSingleMediaFromDir().
    */
-  protected static function queueMediaImportOperations(array $state, string $target_scheme): void {
-    $batch = &batch_get();
-    if (!isset($batch['sets']) || empty($batch['sets'])) {
+  public static function importMediaBatch(string $target_scheme, array &$context): void {
+    if (!empty($context['results']['assemble_error'])) {
+      $context['finished'] = 1;
       return;
     }
-    // batch_get() indexe par id de set ; le set courant est le dernier.
-    end($batch['sets']);
-    $id = key($batch['sets']);
-    // ATTENTION : au moment où cette opération tourne, les opérations du set
-    // ont DÉJÀ été copiées dans la file (queue drupal_batch:<id>:<set>) par
-    // _batch_populate_queue() et $batch['sets'][$id]['operations'] n'existe
-    // plus. Ajouter à ce tableau ne fait donc RIEN (batch terminé avec
-    // medias: 0). Il faut créer les items directement dans la file.
-    $queue = _batch_queue($batch['sets'][$id]);
-    if (!$queue) {
+    $extract_dir = $context['results']['extracted'] ?? NULL;
+    if (!is_string($extract_dir) || $extract_dir === '') {
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
       return;
     }
-    $extract_dir = $state['source'];
-    $count = count($state['manifest']['medias'] ?? []);
-    for ($index = 0; $index < $count; $index++) {
-      $queue->createItem([
-        [static::class, 'processImportMedia'],
-        [$extract_dir, $index, $target_scheme],
-      ]);
-    }
-    $queue->createItem([
-      [static::class, 'finishImport'],
-      [$extract_dir],
-    ]);
-    // Mettre à jour les compteurs du set pour que la barre de progression
-    // et la boucle de traitement prennent en compte les nouvelles opérations.
-    $batch['sets'][$id]['count'] += $count + 1;
-    $batch['sets'][$id]['total'] += $count + 1;
-  }
 
-  /**
-   * Batch operation: imports a single media entry.
-   */
-  public static function processImportMedia(string $extract_dir, int $index, string $target_scheme, array &$context): void {
-    $service = \Drupal::service('media_album_av.export_import');
-    if (!isset($context['results']['stats'])) {
+    // Initialisation du sandbox : on ne garde que le nombre total de médias.
+    if (!isset($context['sandbox']['total'])) {
+      $manifest_path = rtrim($extract_dir, '/') . '/manifest.json';
+      $manifest = is_file($manifest_path) ? json_decode((string) @file_get_contents($manifest_path), TRUE) : NULL;
+      if (!is_array($manifest) || empty($manifest['album'])) {
+        $context['results']['assemble_error'] = TRUE;
+        $context['finished'] = 1;
+        return;
+      }
+      $context['sandbox']['total'] = count($manifest['medias'] ?? []);
+      $context['sandbox']['current'] = 0;
       $context['results']['stats'] = ['medias' => 0, 'files' => 0, 'errors' => 0];
-      $context['results']['terms'] = 0;
+      $context['results']['terms'] = count($manifest['terms'] ?? []);
       $context['results']['mid_map'] = [];
     }
 
+    $total = (int) $context['sandbox']['total'];
+    if ($total <= 0) {
+      $context['finished'] = 1;
+      $context['message'] = t('No media entry to import.');
+      return;
+    }
+
+    $index = (int) $context['sandbox']['current'];
+    $service = \Drupal::service('media_album_av.export_import');
     $result = $service->importSingleMediaFromDir($extract_dir, $index, $target_scheme, $context['results']['mid_map']);
     foreach (['medias', 'files', 'errors'] as $key) {
       $context['results']['stats'][$key] += $result[$key] ?? 0;
@@ -856,16 +869,35 @@ class MediaAlbumAvExportImportForm extends FormBase {
     if (isset($result['terms'])) {
       $context['results']['terms'] = $result['terms'];
     }
-    $context['message'] = t('Imported media entry @index.', ['@index' => $index + 1]);
+
+    $index++;
+    $context['sandbox']['current'] = $index;
+    // Progression : le batch rappellera cette opération tant que < 1.
+    $context['finished'] = min(1, $index / $total);
+    $context['message'] = t('Imported media entry @index of @total.', [
+      '@index' => $index,
+      '@total' => $total,
+    ]);
   }
 
   /**
    * Batch operation: recreates the album node.
    */
-  public static function finishImport(string $extract_dir, array &$context): void {
+  public static function finishImport(array &$context): void {
+    if (!empty($context['results']['assemble_error'])) {
+      $context['finished'] = 1;
+      return;
+    }
+    $extract_dir = $context['results']['extracted'] ?? NULL;
+    if (!is_string($extract_dir) || $extract_dir === '') {
+      $context['results']['assemble_error'] = TRUE;
+      $context['finished'] = 1;
+      return;
+    }
     $service = \Drupal::service('media_album_av.export_import');
     $mid_map = $context['results']['mid_map'] ?? [];
     unset($context['results']['mid_map']);
+    $context['results']['stats'] = $context['results']['stats'] ?? ['medias' => 0, 'files' => 0, 'errors' => 0];
 
     // Appliquer les choix de stockage du formulaire d'import (emportés dans
     // tempstore par importSubmit()).

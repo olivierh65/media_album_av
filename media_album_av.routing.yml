@@ -105,6 +105,7 @@ media_album_av.export_done:
     _title: 'Mark export download done'
   requirements:
     _permission: 'media_album_av.export_import'
+    _method: 'POST'
 media_album_av.export_upload_status:
   path: '/admin/content/media-album-av/export-upload-status'
   defaults:
@@ -119,6 +120,7 @@ media_album_av.export_upload:
     _title: 'Upload chunk'
   requirements:
     _permission: 'media_album_av.export_import'
+    _method: 'POST'
 media_album_av.export_import_progress:
   path: '/admin/content/media-album-av/export-import-progress'
   defaults:

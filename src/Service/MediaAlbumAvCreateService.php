@@ -259,10 +259,13 @@ class MediaAlbumAvCreateService {
    *   The album node to update.
    * @param array $storage_values
    *   Array with keys 'storage_location' and/or 'thumbnail_storage'.
+   * @param bool $save
+   *   Whether to save the node immediately. Pass FALSE when the caller wraps
+   *   several field updates in its own save/transaction (BUG-8).
    *
    * @return void
    */
-  public function applyStorageToNode(NodeInterface $node, array $storage_values): void {
+  public function applyStorageToNode(NodeInterface $node, array $storage_values, bool $save = TRUE): void {
     $content_type = $node->bundle();
     $available_locations = array_keys($this->getStorageLocationOptions());
     $storage_location = !empty($storage_values['storage_location']) ? (string) $storage_values['storage_location'] : '';
@@ -291,7 +294,9 @@ class MediaAlbumAvCreateService {
       ]);
     }
 
-    $node->save();
+    if ($save) {
+      $node->save();
+    }
   }
 
 }

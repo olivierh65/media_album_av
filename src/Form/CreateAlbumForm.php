@@ -9,6 +9,7 @@ use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
+use Drupal\media_album_av\Service\MediaAlbumAvCreateService;
 use Drupal\views\Views;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -46,6 +47,13 @@ class CreateAlbumForm extends FormBase {
   protected AlbumConfigService $albumConfig;
 
   /**
+   * The album create service.
+   *
+   * @var \Drupal\media_album_av\Service\MediaAlbumAvCreateService
+   */
+  protected MediaAlbumAvCreateService $createService;
+
+  /**
    * Constructs a CreateAlbumForm object.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
@@ -56,17 +64,21 @@ class CreateAlbumForm extends FormBase {
    *   The renderer service.
    * @param \Drupal\media_album_av\Service\AlbumConfigService $album_config
    *   The album config service.
+   * @param \Drupal\media_album_av\Service\MediaAlbumAvCreateService $create_service
+   *   The album create service.
    */
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
     EntityFieldManagerInterface $entity_field_manager,
     RendererInterface $renderer,
     AlbumConfigService $album_config,
+    MediaAlbumAvCreateService $create_service,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->entityFieldManager = $entity_field_manager;
     $this->renderer = $renderer;
     $this->albumConfig = $album_config;
+    $this->createService = $create_service;
   }
 
   /**
@@ -78,6 +90,7 @@ class CreateAlbumForm extends FormBase {
       $container->get('entity_field.manager'),
       $container->get('renderer'),
       $container->get('media_album_av.album_config'),
+      $container->get('media_album_av.create'),
     );
   }
 
@@ -171,7 +184,7 @@ class CreateAlbumForm extends FormBase {
     ];
 
     $image_style_options = $this->getImageStyleOptions();
-    $default_image_style = $grouping_defaults['image_style'] ?: 'media_album_av';
+    $default_image_style = $grouping_defaults['image_style'] ?? $this->albumConfig->getPreferredImageStyle() ?: 'media_album_av';
     if (!isset($image_style_options[$default_image_style])) {
       $default_image_style = '';
     }
@@ -185,7 +198,7 @@ class CreateAlbumForm extends FormBase {
       '#description' => $this->t('Derivative used for the large image displayed in the lightbox when clicking a carousel thumbnail.'),
     ];
 
-    $default_thumbnail_style = $grouping_defaults['thumbnail_style'] ?: 'medium';
+    $default_thumbnail_style = $grouping_defaults['thumbnail_style'] ?? $this->albumConfig->getPreferredThumbnailStyle() ?: 'medium';
     if (!isset($image_style_options[$default_thumbnail_style])) {
       $default_thumbnail_style = '';
     }
@@ -209,7 +222,7 @@ class CreateAlbumForm extends FormBase {
       '#collapsible' => FALSE,
     ];
 
-    $storage_location_options = $this->getStorageLocationOptions();
+    $storage_location_options = $this->createService->getStorageLocationOptions();
     $default_storage_location = $this->albumConfig->getPreferredStorageLocation();
     if (!isset($storage_location_options[$default_storage_location])) {
       $default_storage_location = 'private';
@@ -224,7 +237,7 @@ class CreateAlbumForm extends FormBase {
       '#description' => $this->t('Where media files uploaded to this album are stored. "Album S3" (albumav://) requires the Media Album S3 module and is always served through Drupal, never through a direct S3 URL.'),
     ];
 
-    $thumbnail_storage_options = $this->getThumbnailStorageOptions();
+    $thumbnail_storage_options = $this->createService->getThumbnailStorageOptions();
     $default_thumbnail_storage = $this->albumConfig->getPreferredThumbnailStorage();
     if (!isset($thumbnail_storage_options[$default_thumbnail_storage])) {
       $default_thumbnail_storage = 'local';
@@ -232,7 +245,7 @@ class CreateAlbumForm extends FormBase {
 
     $form['media_storage']['thumbnail_storage'] = [
       '#type' => 'select',
-      '#title' => $this->t('Derivatives storage'),
+      '#title' => $this->t('Derivatives storage location'),
       '#options' => $thumbnail_storage_options,
       '#default_value' => $default_thumbnail_storage,
       '#required' => FALSE,
@@ -556,23 +569,11 @@ class CreateAlbumForm extends FormBase {
 
       // Per-album storage policy. Empty or invalid values fall back to the
       // global defaults through the album storage resolver.
-      $storage_location = $values['media_storage']['storage_location'] ?? '';
-      $storage_field = $this->albumConfig->getStorageField();
-      if (in_array($storage_location, array_keys($this->getStorageLocationOptions()), TRUE)
-        && $this->nodeHasField($content_type, $storage_field)) {
-        $node_data[$storage_field] = [
-          'value' => $storage_location,
-        ];
-      }
-
-      $thumbnail_storage = $values['media_storage']['thumbnail_storage'] ?? '';
-      $thumbnail_storage_field = $this->albumConfig->getThumbnailStorageField();
-      if (in_array($thumbnail_storage, array_keys($this->getThumbnailStorageOptions()), TRUE)
-        && $this->nodeHasField($content_type, $thumbnail_storage_field)) {
-        $node_data[$thumbnail_storage_field] = [
-          'value' => $thumbnail_storage,
-        ];
-      }
+      $storage_values = [
+        'storage_location' => $values['media_storage']['storage_location'] ?? '',
+        'thumbnail_storage' => $values['media_storage']['thumbnail_storage'] ?? '',
+      ];
+      $this->createService->applyStoragePolicy($node_data, $storage_values, $content_type);
 
       $grouping_config_field = $this->getGroupingConfigField();
       $grouping_config_values = [];
@@ -745,67 +746,6 @@ class CreateAlbumForm extends FormBase {
     return $defaults;
   }
 
-  /**
-   * Get the available media storage location options.
-   *
-   * "Album S3" (albumav://) is only offered when the Media Album S3 module is
-   * enabled, because the stream wrapper is provided by that module.
-   *
-   * @return array
-   *   Storage scheme options keyed by scheme.
-   */
-  private function getStorageLocationOptions(): array {
-    $options = [
-      'public' => $this->t('Public files (public://)'),
-      'private' => $this->t('Private files (private://)'),
-    ];
-
-    if (\Drupal::moduleHandler()->moduleExists('media_album_s3')) {
-      $options['albumav'] = $this->t('Album S3 (albumav://)');
-    }
-
-    return $options;
-  }
-
-  /**
-   * Get the available derivative storage options.
-   *
-   * "S3 albumav" is only offered when the Media Album S3 module is enabled.
-   *
-   * @return array
-   *   Derivative storage options keyed by mode ("local" or "s3").
-   */
-  private function getThumbnailStorageOptions(): array {
-    $options = [
-      'local' => $this->t('Local private files (private://albumav_thumbnails)'),
-    ];
-
-    if (\Drupal::moduleHandler()->moduleExists('media_album_s3')) {
-      $options['s3'] = $this->t('S3 albumav (albumav://thumbnails)');
-    }
-
-    return $options;
-  }
-
-  /**
-   * Checks whether a node bundle has a given field.
-   *
-   * @param string $content_type
-   *   The node content type machine name.
-   * @param string $field_name
-   *   The field machine name.
-   *
-   * @return bool
-   *   TRUE when the field exists on the bundle.
-   */
-  private function nodeHasField(string $content_type, string $field_name): bool {
-    if ($field_name === '') {
-      return FALSE;
-    }
-
-    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
-    return isset($field_definitions[$field_name]);
-  }
 
   /**
    * Resolve grouping configuration field name from settings.

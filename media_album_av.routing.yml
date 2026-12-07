@@ -98,6 +98,13 @@ media_album_av.export_probe:
     _title: 'Export archive info'
   requirements:
     _permission: 'media_album_av.export_import'
+media_album_av.export_done:
+  path: '/admin/content/media-album-av/export-done'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ExportDownloadController::done'
+    _title: 'Mark export download done'
+  requirements:
+    _permission: 'media_album_av.export_import'
 media_album_av.export_upload_status:
   path: '/admin/content/media-album-av/export-upload-status'
   defaults:

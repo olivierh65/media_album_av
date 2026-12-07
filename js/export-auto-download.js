@@ -205,6 +205,17 @@
               row.fill.style.width = '100%';
             }
             setStatus(row, fmtBytes(out.loaded) + ' — ' + Drupal.t('Done ✓'), 'is-done');
+
+            // Notifier le serveur que ce fichier est terminé (supprime les liens de téléchargement).
+            var relative = files[idx].relative;
+            fetch('/admin/content/media-album-av/export-done?file=' + encodeURIComponent(relative), {
+              method: 'GET',
+              credentials: 'same-origin'
+            }).then(function (resp) {
+              if (resp.ok) {
+                return resp.json();
+              }
+            });
             renderTotal();
           }).catch(function (err) {
             // Keep already-received bytes: next attempt resumes via Range.

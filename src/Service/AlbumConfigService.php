@@ -153,4 +153,32 @@ class AlbumConfigService {
     return in_array($mode, ['local', 's3'], TRUE) ? $mode : 'local';
   }
 
+  /**
+   * Get the global default image style ID (lightbox display).
+   *
+   * Used as fallback default when an album does not define its own.
+   *
+   * @return string
+   *   An image style ID or empty string.
+   */
+  public function getPreferredImageStyle(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $style = $config->get('prefered_image_style');
+    return is_string($style) ? $style : '';
+  }
+
+  /**
+   * Get the global default thumbnail style ID (carousel).
+   *
+   * Used as fallback default when an album does not define its own.
+   *
+   * @return string
+   *   An image style ID or empty string.
+   */
+  public function getPreferredThumbnailStyle(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $style = $config->get('prefered_thumbnail_style');
+    return is_string($style) ? $style : '';
+  }
+
 }

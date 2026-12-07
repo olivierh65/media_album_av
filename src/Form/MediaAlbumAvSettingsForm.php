@@ -242,10 +242,34 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
     $form['album']['thumbnail_storage'] = [
       '#type' => 'select',
-      '#title' => $this->t('Thumbnail Storage'),
+      '#title' => $this->t('Preferred Derivatives storage location'),
       '#description' => $this->t('Default location for generated thumbnails and image style derivatives. Each album can override this in its creation/edit form. This setting is used when the Media Album S3 module is enabled.'),
       '#options' => $thumbnail_storage_options,
       '#default_value' => $config->get('prefered_thumbnail_storage') ?? 'local',
+      '#required' => FALSE,
+    ];
+
+    $image_style_options = [];
+    $styles = $this->entityTypeManager->getStorage('image_style')->loadMultiple();
+    foreach ($styles as $style) {
+      $image_style_options[$style->id()] = $style->label();
+    }
+
+    $form['album']['prefered_image_style'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Image style (lightbox display)'),
+      '#description' => $this->t('Default image style used for lightbox display when creating an album. The album form can override this.'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $image_style_options,
+      '#default_value' => $config->get('prefered_image_style') ?? '',
+      '#required' => FALSE,
+    ];
+
+    $form['album']['prefered_thumbnail_style'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Thumbnail style (carousel)'),
+      '#description' => $this->t('Default thumbnail style used for the album carousel when creating an album. The album form can override this.'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $image_style_options,
+      '#default_value' => $config->get('prefered_thumbnail_style') ?? '',
       '#required' => FALSE,
     ];
 
@@ -627,6 +651,8 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('prefered_media_type_photo', $values['album']['prefered_media_type_photo']);
     $config->set('prefered_media_type_video', $values['album']['prefered_media_type_video']);
     $config->set('prefered_storage_location', $values['album']['prefered_storage_location']);
+    $config->set('prefered_image_style', $values['album']['prefered_image_style'] ?? '');
+    $config->set('prefered_thumbnail_style', $values['album']['prefered_thumbnail_style'] ?? '');
     $config->set('prefered_media_directory', $values['album']['prefered_media_directory']);
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));

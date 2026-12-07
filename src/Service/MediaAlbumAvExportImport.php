@@ -51,9 +51,8 @@ class MediaAlbumAvExportImport {
   /**
    * Ensures a directory URI exists and is writable.
    *
-   * Uses the real path (mkdir natif) as primary method because the
-   * file_system service may be decorated (s3fs) with a prepareDirectory()
-   * that does not create local directories. Falls back to prepareDirectory().
+   * Uses the Drupal file_system prepareDirectory() API with CREATE_DIRECTORY,
+   * which recursively creates all needed parent directories. Falls back gracefully.
    *
    * @param string $directory_uri
    *   Directory URI (ex: private://album-export/foo).
@@ -62,23 +61,8 @@ class MediaAlbumAvExportImport {
    *   TRUE if the directory exists and is writable.
    */
   protected function ensureDirectory(string $directory_uri): bool {
-    $real = $this->fileSystem->realpath($directory_uri);
-    if ($real) {
-      if (is_dir($real)) {
-        return is_writable($real);
-      }
-      // Le parent existe (résolu), créer le dernier niveau en natif.
-      if (@mkdir($real, 0775, TRUE) && is_dir($real)) {
-        return TRUE;
-      }
-    }
-    // Fallback : API Drupal (utile si le scheme n'a pas de realpath).
     $copy = $directory_uri;
-    if ($this->fileSystem->prepareDirectory($copy, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS)) {
-      $real = $this->fileSystem->realpath($directory_uri);
-      return $real && is_dir($real) && is_writable($real);
-    }
-    return FALSE;
+    return $this->fileSystem->prepareDirectory($copy, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
   }
 
   /**
@@ -723,16 +707,18 @@ class MediaAlbumAvExportImport {
 
   /**
    * Recreates the album node from an extracted directory + mid map.
-   *
-   * @param string $extract_dir
-   *   Extracted package directory URI.
-   * @param array<int, int> $mid_map
-   *   Map old mid => new mid built by importSingleMediaFromDir().
-   *
-   * @return array{nid: int, errors: int}
-   *   Statistics: nid, errors.
-   */
-  public function finalizeImportFromDir(string $extract_dir, array $mid_map): array {
+    *
+    * @param string $extract_dir
+    *   Extracted package directory URI.
+    * @param array<int, int> $mid_map
+    *   Map old mid => new mid built by importSingleMediaFromDir().
+    * @param array|null $storage_values
+    *   Optional storage values from import form (keys: storage_location, thumbnail_storage).
+    *
+    * @return array{nid: int, errors: int}
+    *   Statistics: nid, errors.
+    */
+  public function finalizeImportFromDir(string $extract_dir, array $mid_map, ?array $storage_values = NULL): array {
     $manifest_path = rtrim($extract_dir, '/') . '/manifest.json';
     if (!file_exists($manifest_path)) {
       return ['nid' => 0, 'errors' => 1];
@@ -748,7 +734,7 @@ class MediaAlbumAvExportImport {
         $tid_map[$term_info['tid']] = $tid;
       }
     }
-    $node = $this->importNode($manifest['album'], $mid_map, $tid_map, (int) ($manifest['nid'] ?? 0));
+    $node = $this->importNode($manifest['album'], $mid_map, $tid_map, (int) ($manifest['nid'] ?? 0), $storage_values);
     if ($node instanceof NodeInterface) {
       return ['nid' => $node->id(), 'errors' => 0];
     }
@@ -1661,7 +1647,15 @@ class MediaAlbumAvExportImport {
     ];
 
     foreach ($node->getFields() as $field_name => $field) {
-      if (strpos($field_name, 'field_media_album_av_') !== 0) {
+      // Export all "field_media_album_av_*" fields, plus the
+      // field_mav_thumbnail_storage derivative storage field, plus the
+      // image style and thumbnail style fields, which do not share the prefix.
+      if (!in_array($field_name, [
+            'field_mav_thumbnail_storage',
+            'field_mav_image_style',
+            'field_mav_thumbnail_style',
+          ], TRUE)
+        && strpos($field_name, 'field_media_album_av_') !== 0) {
         continue;
       }
       if ($field_name === 'field_media_album_av_media') {
@@ -2169,16 +2163,14 @@ class MediaAlbumAvExportImport {
    * @param int $source_nid
    *   Original nid from the manifest (0 when unknown).
    */
-  protected function importNode(array $album, array $mid_map, array $tid_map, int $source_nid = 0): ?NodeInterface {
-    $node = $this->findExistingAlbum($album, $source_nid);
-    if ($node) {
-      // Album exists: complete it, then resync the order to the manifest.
-      $this->syncAlbumMedias($node, $album, $mid_map);
-      return $node;
+  protected function importNode(array $album, array $mid_map, array $tid_map, int $source_nid = 0, ?array $storage_values = NULL): ?NodeInterface {
+    // Si un album avec le même nom existe déjà, on en crée un nouveau
+    // en rajoutant une extension au titre (ex: "Titre (import)").
+    if ($this->findExistingAlbum($album, $source_nid) !== NULL) {
+      $album['title'] = $this->makeUniqueAlbumTitle($album['title'] ?? 'Imported album');
     }
 
-    // Keep the exported title unchanged: a reimport finds the album by its
-    // name and completes it instead of creating a duplicate.
+    // Créer le nœud (existant ou frais).
     $node = $this->entityTypeManager->getStorage('node')->create([
       'type' => $album['bundle'] ?? 'media_album_av',
       'title' => $album['title'] ?? 'Imported album',
@@ -2192,15 +2184,31 @@ class MediaAlbumAvExportImport {
       $node->set($field_name, $this->remapFieldValues($values, $tid_map));
     }
 
-    // Save first so the album exists, then attach medias in manifest order
-    // via the shared album_media_manager (dedup + bundle checks included).
-    try {
-      $node->save();
+    // Fallback vers les settings par défaut pour les styles d'image / thumbnail
+    // si l'export ne les contenait pas (export ancien) ou s'ils sont vides.
+    $album_config = \Drupal::service('media_album_av.album_config');
+    if ($node->hasField('field_mav_image_style') && $node->get('field_mav_image_style')->isEmpty()) {
+      $default_style = $album_config->getPreferredImageStyle();
+      if ($default_style !== '') {
+        $node->set('field_mav_image_style', ['value' => $default_style]);
+      }
     }
-    catch (\Exception $e) {
-      return NULL;
+    if ($node->hasField('field_mav_thumbnail_style') && $node->get('field_mav_thumbnail_style')->isEmpty()) {
+      $default_style = $album_config->getPreferredThumbnailStyle();
+      if ($default_style !== '') {
+        $node->set('field_mav_thumbnail_style', ['value' => $default_style]);
+      }
     }
 
+    // Appliquer les choix de stockage du formulaire d'import (emportés dans
+    // tempstore par importSubmit()).
+    if ($storage_values !== NULL && !empty($storage_values)) {
+      \Drupal::service('media_album_av.create')->applyStorageToNode($node, $storage_values);
+    }
+
+    $node->save();
+
+    // Reajuster l'ordre des médias selon le manifest.
     $this->syncAlbumMedias($node, $album, $mid_map);
 
     return $node;
@@ -2298,6 +2306,34 @@ class MediaAlbumAvExportImport {
       }
     }
     return NULL;
+  }
+
+  /**
+   * Generates a unique album title for a new import when an album with the
+   * same name already exists.
+   *
+   * @param string $title
+   *   Original title.
+   *
+   * @return string
+   *   Unique title: "Title (import)", or "Title (import 2)", etc.
+   */
+  private function makeUniqueAlbumTitle(string $title): string {
+    $candidate = $title . ' (import)';
+    $storage = $this->entityTypeManager->getStorage('node');
+    $i = 1;
+    while (TRUE) {
+      $query = $storage->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('title', $candidate)
+        ->range(0, 1);
+      if (empty($query->execute())) {
+        break;
+      }
+      $i++;
+      $candidate = $title . ' (import ' . $i . ')';
+    }
+    return $candidate;
   }
 
   /**

@@ -3,3 +3,7 @@ services:
     class: Drupal\media_album_av\Command\UninstallCommand
     tags:
       - { name: drush.command }
+  media_album_av.drush.lifecycle_test_command:
+    class: Drupal\media_album_av\Command\LifecycleTestCommand
+    tags:
+      - { name: drush.command }

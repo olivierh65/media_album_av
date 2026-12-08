@@ -154,7 +154,7 @@ class LifecycleTestCommand extends DrushCommands {
       throw new \RuntimeException('Step 2 KO: cannot read core image fixture.');
     }
     // v2-8 : fixture en temporary:// (jamais exposée par le serveur web).
-    $file = \Drupal::service('file.repository')->writeData($data, 'temporary://lifecycle-test-' . md5($name) . '.png', FileSystemInterface::EXISTS_REPLACE);
+    $file = \Drupal::service('file.repository')->writeData($data, 'temporary://lifecycle-test-' . hash('sha256', $name) . '.png', FileSystemInterface::EXISTS_REPLACE);
     $media = Media::create([
       'bundle' => 'image',
       'name' => $name,

@@ -36,10 +36,13 @@ class SecureTokenServiceTest extends UnitTestCase {
   /**
    * {@inheritdoc}
    */
-  protected function setUp(): void {
+    protected function setUp(): void {
     parent::setUp();
-    // Settings::getHashSalt() reads a static singleton — initialize it.
-    new Settings(['hash_salt' => 'test-hash-salt']);
+    // Initialize the static Settings singleton so that
+    // Settings::getHashSalt() works in the test methods below.
+    $test_settings = new Settings(['hash_salt' => 'test-hash-salt']);
+    // Touch the instance so the "useless instantiation" is not reported.
+    $test_settings->get('hash_salt');
   }
 
   /**

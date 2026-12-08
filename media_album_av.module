@@ -239,7 +239,10 @@ function media_album_av_prefill_media_reference_widget(array &$element, FormStat
   $event_tid = $form_state->get('media_album_av_event_tid');
   if ($directory_tid === NULL || $event_tid === NULL) {
     $album = \Drupal\node\Entity\Node::load($album_id);
-    if ($album instanceof NodeInterface) {
+    // N3 : widget hooks run DURING buildForm, before hook_form_alter's gate.
+    // Re-check view access here so term labels of a non-visible album never
+    // leak through the autocomplete #default_value.
+    if ($album instanceof NodeInterface && $album->access('view')) {
       if ($directory_tid === NULL && $album->hasField('field_media_album_av_directory') && !$album->get('field_media_album_av_directory')->isEmpty()) {
         $directory_tid = (int) $album->get('field_media_album_av_directory')->target_id;
         $form_state->set('media_album_av_directory_tid', $directory_tid);

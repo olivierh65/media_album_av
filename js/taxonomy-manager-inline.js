@@ -17,23 +17,39 @@
    */
   var csrfTokenCache = null;
 
+  var csrfTokenPromise = null;
+
   function avCsrfToken() {
     if (csrfTokenCache) {
-      return csrfTokenCache;
+      return Promise.resolve(csrfTokenCache);
     }
     var direct = (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || "";
     if (direct) {
       csrfTokenCache = direct;
-      return direct;
+      return Promise.resolve(direct);
     }
-    // Pré-chargement async (les appels AJAX liront le cache une fois rempli).
-    if (typeof fetch !== "undefined") {
-      fetch(Drupal.url("session/token"), { credentials: "same-origin" })
+    if (!csrfTokenPromise) {
+      csrfTokenPromise = fetch(Drupal.url("session/token"), { credentials: "same-origin" })
         .then(function (resp) { return resp.ok ? resp.text() : ""; })
-        .then(function (token) { if (token) { csrfTokenCache = token; } })
-        .catch(function () {});
+        .then(function (token) {
+          if (token) { csrfTokenCache = token; }
+          return csrfTokenCache || "";
+        })
+        .catch(function () { return ""; });
     }
-    return "";
+    return csrfTokenPromise;
+  }
+
+  /**
+   * N13 : envoie une requete AJAX une fois le token CSRF resolu (Promise).
+   * Evite un header X-CSRF-Token vide sur une page cache-cold.
+   */
+  function avAjax(settings) {
+    avCsrfToken().then(function (token) {
+      settings.headers = settings.headers || {};
+      settings.headers["X-CSRF-Token"] = token;
+      $.ajax(settings);
+    });
   }
 
   /**
@@ -500,11 +516,10 @@
 
 
           // Save the new parent and weights to server
-          $.ajax({
+          avAjax({
             url: "/admin/media_album_av_common/directory/move-term",
             type: "POST",
             contentType: "application/json",
-            headers: { "X-CSRF-Token": avCsrfToken() },
             data: JSON.stringify({
               term_id: nodeId,
               parent_id: newParentId,
@@ -788,11 +803,10 @@
     const weight = calculateTermWeight(treeContainer, parentId || 0);
     const url = "/admin/media_album_av_common/directory/create-term";
 
-    $.ajax({
+    avAjax({
       url: url,
       type: "POST",
       contentType: "application/json",
-      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         name: name,
         description: description,
@@ -845,11 +859,10 @@
   ) {
     const url = "/admin/media_album_av_common/directory/update-term";
 
-    $.ajax({
+    avAjax({
       url: url,
       type: "POST",
       contentType: "application/json",
-      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
         name: name,
@@ -890,11 +903,10 @@
   function deleteTerm(termId, treeContainer, vocabularyId) {
     const url = "/admin/media_album_av_common/directory/delete-term";
 
-    $.ajax({
+    avAjax({
       url: url,
       type: "POST",
       contentType: "application/json",
-      headers: { "X-CSRF-Token": avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
       }),

@@ -378,9 +378,9 @@ class MediaAlbumAvExportImport {
    * Records an export in the history table.
    *
    * BUG-7 : the history lives in an indexed DB table (one INSERT per export,
-   * no read-modify-write of a serialized blob). N4 : on lock contention the
-   * insert is retried instead of dropping the entry (a dropped entry would
-   * leave an untracked package on disk that purge treats as an orphan).
+   * no read-modify-write of a serialized blob). N4 : the INSERT is not
+   * serialized behind a global lock (a plain per-row INSERT is concurrency
+   * safe), so an export is never dropped under contention.
    *
    * @param int $nid
    *   Exported album node ID.
@@ -390,19 +390,11 @@ class MediaAlbumAvExportImport {
    *   Archive URIs produced for this export.
    */
   public function recordExport(int $nid, string $destination, array $archives): void {
-    $lock = \Drupal::lock();
-    $attempts = 0;
-    while (!$lock->acquire(self::HISTORY_LOCK, 5)) {
-      $attempts++;
-      if ($attempts >= 6) {
-        $this->logger->error('Could not acquire export history lock to record album @nid after @attempts attempts.', [
-          '@nid' => $nid,
-          '@attempts' => $attempts,
-        ]);
-        return;
-      }
-      sleep(1);
-    }
+    // N4 : l'ancien code sérialisait l'INSERT derrière un verrou global et
+    // abandonnait l'entrée sous contention soutenue (package non tracé sur
+    // disque). Un INSERT par ligne est sûr en concurrence (pas de RMW) : on
+    // l'exécute directement, sans verrou, et on logue seulement une vraie
+    // erreur SQL (qui doit alors être corrigée, pas ignorée).
     try {
       \Drupal::database()->insert('media_album_av_export_history')
         ->fields([
@@ -419,9 +411,6 @@ class MediaAlbumAvExportImport {
         '@nid' => $nid,
         '@error' => $e->getMessage(),
       ]);
-    }
-    finally {
-      $lock->release(self::HISTORY_LOCK);
     }
   }
 
@@ -579,23 +568,16 @@ class MediaAlbumAvExportImport {
         'destination' => $row->destination,
         'archives' => json_decode($row->archives ?? '[]', TRUE) ?: [],
       ]);
-      $lock = \Drupal::lock();
-      if ($lock->acquire(self::HISTORY_LOCK, 5)) {
-        try {
-          $connection->delete('media_album_av_export_history')
-            ->condition('id', $id)
-            ->execute();
-          $removed_entries++;
-        }
-        finally {
-          $lock->release(self::HISTORY_LOCK);
-        }
-      }
-      else {
-        $this->logger->warning('Could not acquire export history lock to delete entry @id; files already removed, entry kept for next run.', [
-          '@id' => $id,
-        ]);
-      }
+      // v2-6 : un DELETE par clé primaire est atomique — inutile de le
+      // conditionner à un verrou (l'ancien code laissait une "ghost row"
+      // quand le verrou n'était pas acquis). Si le process meurt entre la
+      // suppression des fichiers et cette ligne, la ghost row est simplement
+      // re-sélectionnée puis supprimée au prochain run (deleteExportPackage
+      // est idempotent sur une destination absente).
+      $connection->delete('media_album_av_export_history')
+        ->condition('id', $id)
+        ->execute();
+      $removed_entries++;
     }
 
     // Orphelins : dossiers sous la base avec manifest.json du module, sans
@@ -1685,6 +1667,11 @@ class MediaAlbumAvExportImport {
           $file->save();
         }
         catch (\Exception $e) {
+          // N8 : ne pas avaler silencieusement l'échec de création du File.
+          $this->logger->warning('no_files: could not create File for target @uri: @error.', [
+            '@uri' => $target_uri,
+            '@error' => $e->getMessage(),
+          ]);
           $file = NULL;
         }
       }
@@ -1732,6 +1719,12 @@ class MediaAlbumAvExportImport {
         }
       }
       catch (\Exception $e) {
+        // N8 : tracer l'échec de sauvegarde du média au lieu de renvoyer NULL
+        // silencieusement.
+        $this->logger->error('no_files: could not save imported media @name: @error.', [
+          '@name' => $entry['name'] ?? '',
+          '@error' => $e->getMessage(),
+        ]);
         return NULL;
       }
       return $media;

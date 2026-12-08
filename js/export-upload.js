@@ -456,7 +456,11 @@
                   });
                 }).then(function (resp) {
                   if (!resp.ok) {
-                    throw new Error('HTTP ' + resp.status);
+                    // N19 : conserver le statut pour distinguer un 403 CSRF
+                    // d'une vraie coupure réseau au niveau du catch.
+                    var httpErr = new Error('HTTP ' + resp.status);
+                    httpErr.status = resp.status;
+                    throw httpErr;
                   }
                   return resp.json();
                 }).then(function (data) {
@@ -512,9 +516,17 @@
             return sendNext(offset);
           })
           .catch(function (err) {
-            setStatus(Drupal.t('Interrupted: @error (reload keeps server progress, re-select to resume)', {
-              '@error': err.message
-            }), 'is-error');
+            // N19 : un 403 = jeton CSRF expiré/invalide, pas une coupure
+            // réseau — message distinct pour éviter de faire "réessayer" en
+            // boucle un upload définitivement refusé.
+            if (err && err.status === 403) {
+              setStatus(Drupal.t('Session token expired (HTTP 403). Reload the page and retry the upload.'), 'is-error');
+            }
+            else {
+              setStatus(Drupal.t('Interrupted: @error (reload keeps server progress, re-select to resume)', {
+                '@error': err.message
+              }), 'is-error');
+            }
             throw err;
           });
       }

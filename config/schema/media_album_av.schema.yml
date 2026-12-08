@@ -61,3 +61,7 @@ media_album_av.settings:
       type: integer
       label: 'Export retention (hours)'
       default: 24
+    secure_token_ttl:
+      type: integer
+      label: 'Secure download token TTL (seconds)'
+      default: 3600

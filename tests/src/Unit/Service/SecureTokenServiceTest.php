@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Drupal\Tests\media_album_av\Unit\Service;
 
 use Drupal\Component\Serialization\Json;
+use Drupal\Component\Utility\Crypt;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\KeyValueStore\KeyValueExpirableFactoryInterface;
 use Drupal\Core\KeyValueStore\KeyValueStoreExpirableInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\PrivateKey;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\media_album_av\Service\SecureTokenService;
@@ -77,7 +79,11 @@ class SecureTokenServiceTest extends UnitTestCase {
       ->with('media_album_av.secure_token_nonce')
       ->willReturn($store);
 
-    return new SecureTokenService($private_key, $factory, $kv_factory);
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lock->method('release')->willReturn(TRUE);
+
+    return new SecureTokenService($private_key, $factory, $kv_factory, $lock);
   }
 
   /**
@@ -186,6 +192,32 @@ class SecureTokenServiceTest extends UnitTestCase {
     $this->assertSame(900, $this->buildService(['secure_token_ttl' => 900], $nonces)->getTokenTtl());
     $this->assertSame(60, $this->buildService(['secure_token_ttl' => 5], $nonces)->getTokenTtl());
     $this->assertSame(86400, $this->buildService(['secure_token_ttl' => 999999], $nonces)->getTokenTtl());
+  }
+
+  /**
+   * SEC-20: an expired token is rejected (ttl enforcement).
+   *
+   * Builds a correctly signed token whose timestamp is older than the TTL,
+   * so the expiry branch (time() - ts > ttl) is actually exercised.
+   *
+   * @covers ::validateToken
+   */
+  public function testExpiredTokenRejected(): void {
+    $nonces = [];
+    $service = $this->buildService([], $nonces);
+    $account = $this->buildAccount(7);
+
+    $payload = [
+      'rid' => 'render-1',
+      'uid' => 7,
+      'ts' => time() - (SecureTokenService::DEFAULT_TOKEN_TTL + 60),
+      'nonce' => Crypt::randomBytesBase64(16),
+    ];
+    $payload_b64 = base64_encode(Json::encode($payload));
+    $key = SecureTokenService::deriveKey('test-private-key', 'test-hash-salt');
+    $token = $payload_b64 . '.' . Crypt::hmacBase64($payload_b64, $key);
+
+    $this->assertFalse($service->validateToken($this->buildRequest($token, 'render-1'), $account));
   }
 
   /**

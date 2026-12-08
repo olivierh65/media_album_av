@@ -957,14 +957,15 @@
    */
   function showMessage(message, type) {
     const alertClass = "alert-" + type;
-    const messageHtml =
-      '<div class="alert ' + alertClass + '">' + message + "</div>";
 
     // Remove existing alert
     $(".taxonomy-inline-alert").remove();
 
-    // Add new alert
-    const alert = $(messageHtml).addClass("taxonomy-inline-alert");
+    // SEC-7 : construire l'élément avec textContent (pas de HTML concaténé),
+    // le message peut contenir du texte issu d'erreurs serveur/user input.
+    const alert = $("<div>")
+      .addClass("alert " + alertClass + " taxonomy-inline-alert")
+      .text(message);
     $("body").prepend(alert);
 
     // Auto-remove after 4 seconds

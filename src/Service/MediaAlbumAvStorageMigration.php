@@ -149,7 +149,7 @@ class MediaAlbumAvStorageMigration {
       'errors' => 0,
     ];
 
-    if (!in_array($target_scheme, ['public', 'private', 'albumav'], TRUE)) {
+    if (!AlbumConfigService::isAllowedStorageScheme($target_scheme)) {
       $stats['errors']++;
       return $stats;
     }

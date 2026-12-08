@@ -81,7 +81,8 @@ class MediaAlbumAvVideoForm extends FormBase {
     if ($album_nid > 0) {
       try {
         $album = $this->entityTypeManager->getStorage('node')->load($album_nid);
-        if ($album) {
+        // SEC-10 : ne pas divulguer le titre d'un album non accessible.
+        if ($album && $album->access('view')) {
           $form['album_filter'] = [
             '#markup' => '<p>' . $this->t('Filtré sur l\'album : <strong>@t</strong> (nid @n) — <a href="@url">voir toutes les vidéos</a>', [
               '@t' => $album->label(),
@@ -252,7 +253,7 @@ class MediaAlbumAvVideoForm extends FormBase {
     $storage = $this->entityTypeManager->getStorage('file');
     $fids = $storage->getQuery()
       ->accessCheck(FALSE)
-      ->condition('filemime', ['video/mp4', 'video/quicktime', 'video/x-m4v', 'video/webm', 'video/x-msvideo', 'video/ogg'], 'IN')
+      ->condition('filemime', static::videoMimeTypes(), 'IN')
       ->sort('fid')
       ->execute();
     // Filtre optionnel par album (?album=NID) : contrôle ciblé.
@@ -369,12 +370,7 @@ class MediaAlbumAvVideoForm extends FormBase {
    */
   protected function findMediaIdByFile(int $fid): ?int {
     try {
-      $mids = $this->entityTypeManager->getStorage('media')->getQuery()
-        ->accessCheck(FALSE)
-        ->condition('bundle', 'media_album_av_video')
-        ->condition('field_media_album_av_video', $fid)
-        ->range(0, 1)
-        ->execute();
+      $mids = static::findMediaIdsByFile($fid);
       return $mids ? (int) reset($mids) : NULL;
     }
     catch (\Throwable $e) {
@@ -384,6 +380,43 @@ class MediaAlbumAvVideoForm extends FormBase {
       ]);
       return NULL;
     }
+  }
+
+  /**
+   * Returns the video media IDs referencing a file.
+   *
+   * Single source of truth for the entity query duplicated in the batch
+   * operations (BUG/dedup).
+   *
+   * @param int $fid
+   *   File ID.
+   *
+   * @return int[]
+   *   Media IDs.
+   */
+  protected static function findMediaIdsByFile(int $fid): array {
+    return \Drupal::entityTypeManager()->getStorage('media')->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('bundle', 'media_album_av_video')
+      ->condition('field_media_album_av_video', $fid)
+      ->execute();
+  }
+
+  /**
+   * File MIME types considered as videos.
+   *
+   * @return string[]
+   *   MIME types.
+   */
+  protected static function videoMimeTypes(): array {
+    return [
+      'video/mp4',
+      'video/quicktime',
+      'video/x-m4v',
+      'video/webm',
+      'video/x-msvideo',
+      'video/ogg',
+    ];
   }
 
   /**
@@ -463,7 +496,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant la suppression.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchDeleteFinished'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvVideoForm.php',
+      'file' => __FILE__,
     ];
     batch_set($batch);
     $batch_ref = &batch_get();
@@ -482,10 +515,7 @@ class MediaAlbumAvVideoForm extends FormBase {
     $context['message'] = t('Suppression de @f…', ['@f' => $label]);
     // 1. Supprime le(s) média(s) référençant ce fichier.
     try {
-      $mids = $media_storage->getQuery()
-        ->accessCheck(FALSE)
-        ->condition('field_media_album_av_video', $fid)
-        ->execute();
+      $mids = static::findMediaIdsByFile($fid);
       foreach ($media_storage->loadMultiple($mids) as $media) {
         $media->delete();
         $context['results']['medias'][] = $media->label() . ' (mid ' . $media->id() . ')';
@@ -551,7 +581,7 @@ class MediaAlbumAvVideoForm extends FormBase {
     $storage = $this->entityTypeManager->getStorage('file');
     $fids = $storage->getQuery()
       ->accessCheck(FALSE)
-      ->condition('filemime', ['video/mp4', 'video/quicktime', 'video/x-m4v', 'video/webm', 'video/x-msvideo', 'video/ogg'], 'IN')
+      ->condition('filemime', static::videoMimeTypes(), 'IN')
       ->sort('fid')
       ->execute();
     if (empty($fids)) {
@@ -572,7 +602,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant la vérification.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchRescanFinished'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvVideoForm.php',
+      'file' => __FILE__,
     ];
     batch_set($batch);
     $batch_ref = &batch_get();
@@ -622,12 +652,7 @@ class MediaAlbumAvVideoForm extends FormBase {
     // Média éventuellement lié (peut être absent : fichier orphelin).
     $mid = NULL;
     try {
-      $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
-        ->accessCheck(FALSE)
-        ->condition('bundle', 'media_album_av_video')
-        ->condition('field_media_album_av_video', $fid)
-        ->range(0, 1)
-        ->execute();
+      $mids = array_slice(static::findMediaIdsByFile($fid), 0, 1);
       if ($mids) {
         $mid = (int) reset($mids);
       }
@@ -724,7 +749,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant le traitement.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchFinished'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvVideoForm.php',
+      'file' => __FILE__,
     ];
     batch_set($batch);
     // Total transmis à la 1re opération pour le calcul de progression.
@@ -946,12 +971,7 @@ class MediaAlbumAvVideoForm extends FormBase {
           // aussi les fichiers sans média) puis pose le flag sur le média lié.
           static::setVerified($fid, TRUE);
           try {
-            $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
-              ->accessCheck(FALSE)
-              ->condition('bundle', 'media_album_av_video')
-              ->condition('field_media_album_av_video', $fid)
-              ->range(0, 1)
-              ->execute();
+            $mids = array_slice(static::findMediaIdsByFile($fid), 0, 1);
             if ($mids) {
               $mid = (int) reset($mids);
               // Vignette régénérée depuis le fichier LOCAL déjà présent

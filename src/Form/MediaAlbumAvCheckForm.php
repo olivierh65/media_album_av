@@ -43,10 +43,12 @@ class MediaAlbumAvCheckForm extends FormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     // Step 1: selection form (fast, no album loading).
+    // BUG-16 : ne pas consommer le rapport dès le premier build. Il doit
+    // survivre aux rebuilds (AJAX, erreur de validation) ; il n'est effacé
+    // que lorsqu'un nouveau check est explicitement lancé (submitForm()).
     $stored = \Drupal::service('tempstore.private')->get('media_album_av')->get('check_results');
     if (is_array($stored) && !empty($stored['albums'])) {
       $form_state->set('media_album_av_check_results', $stored);
-      \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
     }
     if (!$form_state->get('media_album_av_check_results')) {
       return $this->buildSelectionForm($form, $form_state);
@@ -390,10 +392,18 @@ class MediaAlbumAvCheckForm extends FormBase {
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $selected = array_filter($form_state->getValue('checks') ?? []);
     if (empty($selected)) {
-      $this->messenger()->addError($this->t('Select at least one check to run.'));
+      // Bouton « Refresh » du rapport : effacer l'ancien rapport et revenir
+      // au formulaire de sélection.
+      \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
+      $form_state->set('media_album_av_check_results', NULL);
       $form_state->setRebuild(TRUE);
       return;
     }
+
+    // Nouveau check : purger tout rapport précédent (et éviter qu'un batch
+    // interrompu ne réaffiche des résultats périmés).
+    \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
+    $form_state->set('media_album_av_check_results', NULL);
 
     $batch = (new \Drupal\Core\Batch\BatchBuilder())
       ->setTitle($this->t('Checking albums'))

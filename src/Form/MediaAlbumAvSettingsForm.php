@@ -8,6 +8,7 @@ use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperInterface;
+use Drupal\media_album_av\Service\AlbumConfigService;
 
 /**
  * Configuration form for Media Album AV settings.
@@ -131,7 +132,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // Get available fields for the node that can store grouping configuration.
-    $node_grouping_config_field = $this->getNodeStringLongFields();
+    $node_grouping_config_field = $this->getNodeStringLongFields($album_content_type);
 
     $form['grouping']['grouping_config_field'] = [
       '#type' => 'select',
@@ -404,14 +405,14 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // Get the accepted media bundle types from the node field configuration.
-    $accepted_bundles = $this->getAcceptedMediaBundles();
+    $accepted_bundles = $this->getAcceptedMediaBundles($album_content_type);
 
     if (empty($accepted_bundles)) {
       $form['media_authors']['no_media_types'] = [
         '#type' => 'markup',
         '#markup' => '<p>' . $this->t('No media types are configured for this content type.') . '</p>',
       ];
-      return $form;
+      return parent::buildForm($form, $form_state);
     }
 
     // Load only the accepted media types.
@@ -426,7 +427,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         '#type' => 'markup',
         '#markup' => '<p>' . $this->t('No media types available.') . '</p>',
       ];
-      return $form;
+      return parent::buildForm($form, $form_state);
     }
 
     // Create fieldset for each media type inside the media_authors tab.
@@ -630,11 +631,11 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return array<string>
    *   Array of accepted media bundle IDs.
    */
-  private function getAcceptedMediaBundles(): array {
+  private function getAcceptedMediaBundles(string $content_type = 'media_album_av'): array {
     $field_manager = $this->entityFieldManager;
 
     // Get field definitions for the media_album_av node type.
-    $node_fields = $field_manager->getFieldDefinitions('node', 'media_album_av');
+    $node_fields = $field_manager->getFieldDefinitions('node', $content_type);
 
     // Find the media reference field.
     foreach ($node_fields as $field_name => $field_def) {
@@ -834,7 +835,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    *   "public", "private" or "albumav".
    */
   private function applyStorageLocation(string $scheme): void {
-    if (!in_array($scheme, ['public', 'private', 'albumav'], TRUE)) {
+    if (!AlbumConfigService::isAllowedStorageScheme($scheme)) {
       $scheme = 'private';
     }
 
@@ -858,10 +859,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return array<string, string>
    *   Array of string_long field options.
    */
-  private function getNodeStringLongFields(): array {
+  private function getNodeStringLongFields(string $content_type = 'media_album_av'): array {
     $options = [];
 
-    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', 'media_album_av');
+    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
 
     foreach ($field_definitions as $field_name => $field_def) {
       if ($field_def->getType() === 'string_long') {

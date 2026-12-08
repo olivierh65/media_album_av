@@ -364,7 +364,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
       'title' => $this->t('Exporting album @nid', ['@nid' => $nid]),
       'operations' => $operations,
       'finished' => [static::class, 'finishedExport'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvExportImportForm.php',
+      'file' => __FILE__,
     ]);
   }
 
@@ -581,19 +581,9 @@ class MediaAlbumAvExportImportForm extends FormBase {
         }
       }
     }
-    // Compat : ancien managed_file 'archive' si encore présent.
-    $archive_fids = $form_state->getValue('archive');
-    $archive_fids = is_array($archive_fids) ? array_filter($archive_fids) : [];
-    if (!empty($archive_fids)) {
-      $files = \Drupal::entityTypeManager()->getStorage('file')->loadMultiple($archive_fids);
-      foreach ($files as $file) {
-        $uploaded_uris[] = $file->getFileUri();
-      }
-    }
-
     if (!empty($uploaded_uris)) {
       // Un seul .zip complet : chaîne simple. Sinon (parts) : tableau pour
-      // réassemblage multi-part dans prepareImport().
+      // réassemblage multi-part dans assembleWithProgress().
       $source = count($uploaded_uris) === 1 && substr($uploaded_uris[0], -4) === '.zip'
         ? $uploaded_uris[0]
         : $uploaded_uris;
@@ -649,14 +639,14 @@ class MediaAlbumAvExportImportForm extends FormBase {
       }
     }
 
-    // Batch en 3 phases visibles : assemblage → extraction → import médias.
-    // prepareImport() (assemblage + extraction, potentiellement long pour
-    // plusieurs Go) devient UNE opération batch avec progression, au lieu
-    // d'un appel bloquant avant batch_set() qui figeait la page sans retour.
+    // Batch en phases visibles : assemblage → extraction → import médias →
+    // finalisation. assembleImportPackage() et extractImportPackage() sont
+    // des opérations batch avec progression, au lieu d'un appel bloquant
+    // avant batch_set() qui figeait la page sans retour.
     // Le watcher JS (page /batch) surveille le heartbeat via tempstore.
     // Tous les dossiers de travail vivent sur le staging choisi (private
     // par défaut : disque, pas le tmpfs limité de temporary://).
-    $watch_dir = is_array($source) ? $staging_scheme . '://album-import-parts-' . time() : (string) $source;
+    $watch_dir = is_array($source) ? $staging_scheme . '://album-import-parts-' . time() . '-' . bin2hex(random_bytes(4)) : (string) $source;
     if (is_string($source) && preg_match('/\.zip\.part\d+$/', $source)) {
       $watch_dir = preg_replace('/\.part\d+$/', '', $source);
       $watch_dir = substr($watch_dir, 0, strrpos($watch_dir, '/'));
@@ -717,7 +707,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
       'title' => $this->t('Importing album package'),
       'operations' => $operations,
       'finished' => [static::class, 'finishedImport'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvExportImportForm.php',
+      'file' => __FILE__,
     ]);
   }
 
@@ -741,16 +731,14 @@ class MediaAlbumAvExportImportForm extends FormBase {
       return;
     }
     // Déléguer au service : itératif (budget ~20 s par passage HTTP).
-    // 'IN_PROGRESS' = budget épuisé, le batch rappellera (sandbox persisté).
+    // BUG-13 : plus de sentinelle 'IN_PROGRESS'. NULL + finished < 1 signifie
+    // « budget épuisé, on reprendra » ; NULL + finished = 1 signifie échec.
     $assembled = $service->assembleWithProgress($source, $context, $staging_scheme);
-    if ($assembled === 'IN_PROGRESS') {
-      // Ne pas mettre finished=1 : le batch enchaîne un nouveau passage.
-      // $context['finished'] a déjà été fixé par combineWithProgress().
-      // $context['message'] contient le % courant.
-      return;
-    }
     if ($assembled === NULL) {
-      // Échec : message d'erreur via finished callback.
+      if (($context['finished'] ?? 1) < 1) {
+        // Pas terminé : le batch rappellera avec le sandbox persisté.
+        return;
+      }
       $context['results']['assemble_error'] = TRUE;
       $context['finished'] = 1;
       return;
@@ -791,7 +779,9 @@ class MediaAlbumAvExportImportForm extends FormBase {
     // disait "done=20" → seuls les 20 derniers fichiers survivaient dans le
     // dernier dossier (130 médias manquants, errors: 130).
     if (empty($context['sandbox']['extract_dir'])) {
-      $context['sandbox']['extract_dir'] = $scheme . '://album-import-' . time();
+      // BUG-9 : suffixe aléatoire pour éviter que deux imports lancés la
+      // même seconde partagent le même répertoire d'extraction.
+      $context['sandbox']['extract_dir'] = $scheme . '://album-import-' . time() . '-' . bin2hex(random_bytes(4));
     }
     $extract_dir = $context['sandbox']['extract_dir'];
     $ok = $service->extractWithProgress($assembled, $extract_dir, $context);

@@ -35,10 +35,6 @@ services:
     class: Drupal\media_album_av\Service\MediaAlbumAvExportImport
     arguments: ['@entity_type.manager', '@file_system', '@logger.channel.media_album_av']
 
-  media_album_av.file_saver:
-    alias: media_album_av_common.media_saver
-    deprecated: 'The "%alias_id%" service is deprecated, use "media_album_av_common.media_saver" instead.'
-
   media_album_av.checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvChecker
     arguments: ['@entity_type.manager', '@file_system', '@media_album_av.file_inspector']
@@ -50,4 +46,4 @@ services:
 
   media_album_av.create:
     class: Drupal\media_album_av\Service\MediaAlbumAvCreateService
-    arguments: ['@config.factory', '@entity_field.manager']
+    arguments: ['@media_album_av.album_config', '@entity_field.manager']

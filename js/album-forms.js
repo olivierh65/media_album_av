@@ -31,11 +31,6 @@
           }
         });
       });
-
-      // Add AJAX handlers for taxonomy changes
-      once('taxonomy-ajax', '.form-group.taxonomy-select', context).forEach(function (element) {
-        mediaAlbumAvInitTaxonomyAjax(element);
-      });
     }
   };
 
@@ -71,20 +66,6 @@
         }
       }
     });
-
-    // Add drag-and-drop support for term reordering (optional enhancement)
-    mediaAlbumAvInitTermDragDrop(formElement);
-  }
-
-  /**
-   * Initialize drag-and-drop for term reordering.
-   *
-   * @param {HTMLElement} container
-   *   The container element.
-   */
-  function mediaAlbumAvInitTermDragDrop(container) {
-    // This is an optional enhancement for future use
-    // Implement drag-and-drop functionality here if needed
   }
 
   /**
@@ -187,17 +168,6 @@
         console.error('Error loading taxonomy manager:', error);
         alert(Drupal.t('Failed to load taxonomy manager.'));
       });
-  }
-
-  /**
-   * Initialize AJAX handlers for taxonomy select fields.
-   *
-   * @param {HTMLElement} element
-   *   The form group element.
-   */
-  function mediaAlbumAvInitTaxonomyAjax(element) {
-    // This can be enhanced to load related fields dynamically
-    // For example, loading event terms based on event group selection
   }
 
   /**

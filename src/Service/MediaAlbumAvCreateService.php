@@ -2,7 +2,6 @@
 
 namespace Drupal\media_album_av\Service;
 
-use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\node\NodeInterface;
@@ -17,11 +16,11 @@ use Drupal\node\NodeInterface;
 class MediaAlbumAvCreateService {
 
   /**
-   * The config factory used to read module settings.
+   * The album configuration service (single source of truth for settings).
    *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
+   * @var \Drupal\media_album_av\Service\AlbumConfigService
    */
-  protected ConfigFactoryInterface $config_factory;
+  protected AlbumConfigService $albumConfig;
 
   /**
    * The entity field manager (to check that node fields exist).
@@ -30,120 +29,86 @@ class MediaAlbumAvCreateService {
    */
   protected EntityFieldManagerInterface $entity_field_manager;
 
-  public function __construct(ConfigFactoryInterface $config_factory, EntityFieldManagerInterface $entity_field_manager) {
-    $this->config_factory = $config_factory;
+  public function __construct(AlbumConfigService $album_config, EntityFieldManagerInterface $entity_field_manager) {
+    $this->albumConfig = $album_config;
     $this->entity_field_manager = $entity_field_manager;
   }
 
   /**
    * Get the configured per-album content type.
-   *
-   * @return string
    */
   public function getAlbumContentType(): string {
-    return $this->config_factory->get('media_album_av.settings')->get('album_content_type') ?? 'media_album_av';
+    return $this->albumConfig->getAlbumContentType();
   }
 
   /**
    * Get the configured event vocabulary.
-   *
-   * @return string|null
    */
   public function getEventVocabulary(): ?string {
-    $vocab = $this->config_factory->get('media_album_av.settings')->get('event_vocabulary');
-    return !empty($vocab) ? $vocab : NULL;
+    return $this->albumConfig->getEventVocabulary();
   }
 
   /**
    * Get the configured preferred media directory vocabulary.
-   *
-   * @return string|null
    */
   public function getPreferredMediaDirectoryVocabulary(): ?string {
-    $vocab = $this->config_factory->get('media_album_av.settings')->get('prefered_media_directory');
-    return !empty($vocab) ? $vocab : NULL;
+    return $this->albumConfig->getPreferredMediaDirectoryVocabulary();
   }
 
   /**
    * Get the configured date field name.
-   *
-   * @return string
    */
   public function getDateField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('date_field') ?? 'field_media_album_av_date';
+    return $this->albumConfig->getDateField();
   }
 
   /**
    * Get the configured event field name.
-   *
-   * @return string
    */
   public function getEventField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('event_field') ?? 'field_media_album_av_event';
+    return $this->albumConfig->getEventField();
   }
 
   /**
    * Get the configured caption field name.
-   *
-   * @return string
    */
   public function getCaptionField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('caption_field') ?? 'field_media_album_av_description';
+    return $this->albumConfig->getCaptionField();
   }
 
   /**
    * Get the directory field name.
-   *
-   * @return string
    */
   public function getDirectoryField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('prefered_media_directory_field') ?? 'field_media_album_av_directory';
+    return $this->albumConfig->getDirectoryField();
   }
 
   /**
    * Get the per-album storage field name.
-   *
-   * @return string
    */
   public function getStorageField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('storage_field') ?? 'field_media_album_av_storage';
+    return $this->albumConfig->getStorageField();
   }
 
   /**
    * Get the per-album thumbnail/derivative storage field name.
-   *
-   * @return string
    */
   public function getThumbnailStorageField(): string {
-    $config = $this->config_factory->get('media_album_av.settings');
-    return $config->get('thumbnail_storage_field') ?? 'field_mav_thumbnail_storage';
+    return $this->albumConfig->getThumbnailStorageField();
   }
 
   /**
    * Get the global default storage location.
-   *
-   * Used as a fallback when an album does not define its own storage.
-   *
-   * @return string
    */
   public function getPreferredStorageLocation(): string {
-    $scheme = $this->config_factory->get('media_album_av.settings')->get('prefered_storage_location');
-    return in_array($scheme, ['public', 'private', 'albumav'], TRUE) ? $scheme : 'private';
+    return $this->albumConfig->getPreferredStorageLocation();
   }
 
   /**
    * Get the global default thumbnail/derivative storage mode.
-   *
-   * @return string
    */
   public function getPreferredThumbnailStorage(): string {
-    $mode = $this->config_factory->get('media_album_av.settings')->get('prefered_thumbnail_storage');
-    return in_array($mode, ['local', 's3'], TRUE) ? $mode : 'local';
+    return $this->albumConfig->getPreferredThumbnailStorage();
   }
 
   /**

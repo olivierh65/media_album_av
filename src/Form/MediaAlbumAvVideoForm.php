@@ -652,7 +652,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       return;
     }
     $probe = $saver->probeVideo($tmp);
-    @unlink($tmp);
+    try { $file_system->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
     $ok = $probe['probe'] && $probe['browser_readable'] && $probe['faststart'];
     // Média éventuellement lié (peut être absent : fichier orphelin).
     $mid = NULL;
@@ -733,8 +733,8 @@ class MediaAlbumAvVideoForm extends FormBase {
       $file = $file_storage->load($fid);
       if ($file) {
         $tmp = static::tempPathFor((int) $fid, $file->getFileUri());
-        @unlink($tmp);
-        @unlink($tmp . '.ok');
+        try { $this->fileSystem->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
+        try { $this->fileSystem->delete($tmp . '.ok'); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       }
       // 3 opérations par fichier pour une progression visible :
       // téléchargement (long, S3→local) puis traitement puis upload.
@@ -797,7 +797,7 @@ class MediaAlbumAvVideoForm extends FormBase {
         $offset = $existing;
       }
       else {
-        @unlink($tmp);
+        try { \Drupal::service('file_system')->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       }
     }
     if ($offset >= $size) {
@@ -883,7 +883,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       fclose($out);
     }
     if (!$ok) {
-      @unlink($tmp);
+      try { \Drupal::service('file_system')->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       $context['results']['failed'][] = $label . ' : illisible';
       $context['finished'] = 1;
       return;
@@ -935,7 +935,7 @@ class MediaAlbumAvVideoForm extends FormBase {
           : ' : remux faststart échoué (voir logs)');
         // Supprime le temporaire pour que batchUploadOne ne classe pas ce
         // fichier en « déjà conforme, sans effet ».
-        @unlink($tmp);
+        try { \Drupal::service('file_system')->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       }
     }
     $context['finished'] = 1;
@@ -1003,10 +1003,10 @@ class MediaAlbumAvVideoForm extends FormBase {
       $context['results']['noop'][] = $label;
     }
     if (is_file($tmp)) {
-      @unlink($tmp);
+      try { \Drupal::service('file_system')->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
     }
     if (is_file($marker)) {
-      @unlink($marker);
+      try { \Drupal::service('file_system')->delete($marker); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
     }
     $context['finished'] = 1;
   }

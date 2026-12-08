@@ -102,7 +102,7 @@ class MediaAlbumAvExportImport {
       return FALSE;
     }
     if (!@rename($tmp, $path)) {
-      @unlink($tmp);
+      try { $this->fileSystem->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       $this->logger->error('Could not move manifest @tmp to @path (rename not supported on this stream wrapper).', [
         '@tmp' => $tmp,
         '@path' => $path,
@@ -489,7 +489,7 @@ class MediaAlbumAvExportImport {
       }
       $real = $this->fileSystem->realpath($archive_uri);
       if ($real && is_file($real)) {
-        @unlink($real);
+        try { $this->fileSystem->delete($real); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       }
     }
 
@@ -617,7 +617,7 @@ class MediaAlbumAvExportImport {
           $this->fileSystem->deleteRecursive($real_candidate);
           foreach (glob($real_candidate . '.zip*') ?: [] as $sibling) {
             if (is_file($sibling)) {
-              @unlink($sibling);
+              try { $this->fileSystem->delete($sibling); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
             }
           }
           $removed_orphans++;
@@ -868,14 +868,14 @@ class MediaAlbumAvExportImport {
       foreach ($parts as $part_uri) {
         $real_part = $this->fileSystem->realpath($part_uri);
         if ($real_part && file_exists($real_part)) {
-          @unlink($real_part);
+          try { $this->fileSystem->delete($real_part); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
         }
       }
       return [$archive_uri];
     }
 
     // Succès : l'original est remplacé par les parts (économie disque).
-    @unlink($real_archive);
+    try { $this->fileSystem->delete($real_archive); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
     return $parts;
   }
 
@@ -987,8 +987,8 @@ class MediaAlbumAvExportImport {
       $i = $sandbox['index'];
       $real_part = $this->fileSystem->realpath($parts[$i]);
       if (!$real_part || !is_file($real_part)) {
-        @unlink($sandbox['real_target']);
-        @unlink($sandbox['heartbeat']);
+        try { $this->fileSystem->delete($sandbox['real_target']); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
+        try { $this->fileSystem->delete($sandbox['heartbeat']); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
         unset($context['sandbox']['combine']);
         $context['finished'] = 1;
         return NULL;
@@ -1058,7 +1058,7 @@ class MediaAlbumAvExportImport {
     }
 
     // Terminé.
-    @unlink($sandbox['heartbeat']);
+    try { $this->fileSystem->delete($sandbox['heartbeat']); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
     $done_uri = $sandbox['target'];
     unset($context['sandbox']['combine']);
     $context['finished'] = 1;

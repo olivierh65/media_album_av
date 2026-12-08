@@ -147,7 +147,7 @@ class ExportUploadController extends ControllerBase {
    */
   protected function finalize(string $token, string $name, string $path, string $scheme): ?string {
     if (!preg_match('/\.zip(\.part\d+)?$/', $name)) {
-      @unlink($path);
+      try { \Drupal::service('file_system')->delete($path); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
       return NULL;
     }
     $file_system = \Drupal::service('file_system');

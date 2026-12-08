@@ -405,7 +405,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
         if ($force) {
           // Delete existing derivative if it exists.
           if (file_exists($derivative_uri)) {
-            @unlink($derivative_uri);
+            try { \Drupal::service('file_system')->delete($derivative_uri); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
           }
         }
 

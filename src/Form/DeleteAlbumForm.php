@@ -241,6 +241,9 @@ class DeleteAlbumForm extends FormBase {
         'nid' => $album_nid,
         'delete_media' => $delete_media,
         'delete_files' => $delete_files,
+        // N11 : le compteur de tentatives voyage avec l'item (pas en State
+        // global) pour survivre aux suppressions par une autre path.
+        'attempts' => 0,
       ]);
 
       // Unpublish the album so it disappears from active listings and the

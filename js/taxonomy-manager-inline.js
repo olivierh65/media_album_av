@@ -10,9 +10,30 @@
 
   /**
    * Returns the CSRF token injected via drupalSettings (SEC-1).
+   *
+   * N13 : si le setting est absent (page/JS en cache), repli async vers
+   * /session/token — le token est pré-chargé au premier attach et mis en
+   * cache pour les appels suivants.
    */
+  var csrfTokenCache = null;
+
   function avCsrfToken() {
-    return (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || "";
+    if (csrfTokenCache) {
+      return csrfTokenCache;
+    }
+    var direct = (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || "";
+    if (direct) {
+      csrfTokenCache = direct;
+      return direct;
+    }
+    // Pré-chargement async (les appels AJAX liront le cache une fois rempli).
+    if (typeof fetch !== "undefined") {
+      fetch(Drupal.url("session/token"), { credentials: "same-origin" })
+        .then(function (resp) { return resp.ok ? resp.text() : ""; })
+        .then(function (token) { if (token) { csrfTokenCache = token; } })
+        .catch(function () {});
+    }
+    return "";
   }
 
   /**
@@ -477,30 +498,7 @@
           const newParentId =
             data.parent === "#" ? 0 : tree.get_node(data.parent).data.term_id;
 
-          /*
-          const nodeId = data.node.data.term_id;
-          const newParentId = data.parent === '#' ? 0 : container.jstree().get_node(data.parent).data.term_id;
-          const oldParentId = data.old_parent === '#' ? 0 : (container.jstree().get_node(data.old_parent) ? container.jstree().get_node(data.old_parent).data.term_id : 0);
 
-          // Recalculate weights for old parent and new parent
-          if (oldParentId !== newParentId) {
-            recalculateWeightsForParent(container, oldParentId);
-          }
-          recalculateWeightsForParent(container, newParentId);
-
-          // Collect all new weights for all affected terms
-          const nodes = container.jstree(true).get_json('#', { flat: true });
-          const weightsToUpdate = {};
-
-          nodes.forEach(function (node) {
-            if (node.data && node.data.term_id) {
-              const nodeParentId = node.parent === '#' ? 0 : (nodes.find(n => n.id === node.parent) ? nodes.find(n => n.id === node.parent).data.term_id : 0);
-              if (nodeParentId === oldParentId || nodeParentId === newParentId) {
-                weightsToUpdate[node.data.term_id] = node.data.weight;
-              }
-            }
-          });
-*/
           // Save the new parent and weights to server
           $.ajax({
             url: "/admin/media_album_av_common/directory/move-term",

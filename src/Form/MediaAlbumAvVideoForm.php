@@ -342,6 +342,11 @@ class MediaAlbumAvVideoForm extends FormBase {
       if (!$node || !$node->hasField('field_media_album_av_media')) {
         return $out;
       }
+      // N3 (résiduelle SEC-10) : ne pas exposer les term IDs directory/event
+      // d'un album que l'utilisateur ne peut pas voir.
+      if (!$node->access('view')) {
+        return $out;
+      }
       $mids = array_column($node->get('field_media_album_av_media')->getValue(), 'target_id');
       if (empty($mids)) {
         return $out;

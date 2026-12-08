@@ -2,6 +2,8 @@ album-forms:
   css:
     theme:
       css/album-forms.css: {}
+  js:
+    js/album-forms.js: {}
   dependencies:
     - core/drupal
     - core/drupal.ajax

@@ -472,9 +472,11 @@ class CreateAlbumForm extends FormBase {
       // date field is not configured (BUG-17).
       $date_field = $this->albumConfig->getDateField();
       if ($date_field !== '') {
+        // Champ date vide : [] (cohérence de type avec ['value' => ...],
+        // jamais 0 qui corromprait un champ datetime).
         $node_data[$date_field] = !empty($values['album_info']['date'])
           ? ['value' => $values['album_info']['date']]
-          : 0;
+          : [];
       }
 
       // Add taxonomy references if configured.

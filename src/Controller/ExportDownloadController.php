@@ -188,10 +188,12 @@ class ExportDownloadController extends ControllerBase {
     $uid = (int) \Drupal::currentUser()->id();
     foreach ($downloads as $download) {
       // Le tempstore.private est déjà scopé par utilisateur : la présence de
-      // l'entrée prouve la propriété. Le uid (ajouté aux nouveaux exports)
-      // est vérifié en plus quand il existe.
+      // l'entrée prouve la propriété. N14 : le uid est obligatoire (écrit
+      // par tous les nouveaux exports) — les entrées legacy sans uid sont
+      // rejetées au lieu d'être acceptées sur le seul chemin relatif.
       if (($download['relative'] ?? NULL) === $relative
-        && (!array_key_exists('uid', $download) || (int) $download['uid'] === $uid)) {
+        && array_key_exists('uid', $download)
+        && (int) $download['uid'] === $uid) {
         return;
       }
     }

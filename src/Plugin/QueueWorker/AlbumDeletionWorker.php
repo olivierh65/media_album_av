@@ -3,11 +3,11 @@
 namespace Drupal\media_album_av\Plugin\QueueWorker;
 
 use Drupal\Core\Queue\QueueWorkerBase;
-use Drupal\Core\Queue\RequeueException;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\StringTranslation\TranslationInterface;
+use Drupal\file\FileUsage\FileUsageInterface;
 use Drupal\node\Entity\Node;
 use Drupal\media\Entity\Media;
 use Drupal\file\Entity\File;
@@ -42,6 +42,13 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
   protected $loggerFactory;
 
   /**
+   * The file usage service.
+   *
+   * @var \Drupal\file\FileUsage\FileUsageInterface
+   */
+  protected $fileUsage;
+
+  /**
    * Constructs a AlbumDeletionWorker object.
    *
    * @param array $configuration
@@ -56,12 +63,15 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
    *   The logger factory.
    * @param \Drupal\Core\StringTranslation\TranslationInterface $string_translation
    *   The string translation service.
+   * @param \Drupal\file\FileUsage\FileUsageInterface $file_usage
+   *   The file usage service.
    */
-  public function __construct(array $configuration, $plugin_id, array $plugin_definition, EntityTypeManagerInterface $entity_type_manager, LoggerChannelFactoryInterface $logger_factory, TranslationInterface $string_translation) {
+  public function __construct(array $configuration, $plugin_id, array $plugin_definition, EntityTypeManagerInterface $entity_type_manager, LoggerChannelFactoryInterface $logger_factory, TranslationInterface $string_translation, FileUsageInterface $file_usage) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
     $this->entityTypeManager = $entity_type_manager;
     $this->loggerFactory = $logger_factory;
     $this->stringTranslation = $string_translation;
+    $this->fileUsage = $file_usage;
   }
 
   /**
@@ -74,7 +84,8 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
       $plugin_definition,
       $container->get('entity_type.manager'),
       $container->get('logger.factory'),
-      $container->get('string_translation')
+      $container->get('string_translation'),
+      $container->get('file.usage')
     );
   }
 
@@ -137,6 +148,15 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
                 try {
                   $file = File::load($fid);
                   if ($file) {
+                    // N1 : ne jamais détruire un fichier encore utilisé
+                    // ailleurs (média d'un autre album, autre entité).
+                    if ($this->isFileUsedElsewhere($file, (int) $media->id())) {
+                      $stats['files_skipped'] = ($stats['files_skipped'] ?? 0) + 1;
+                      $this->loggerFactory->get('media_album_av')->notice('Skipped deletion of file @fid: still in use elsewhere.', [
+                        '@fid' => $fid,
+                      ]);
+                      continue;
+                    }
                     $file->delete();
                     $stats['files_deleted']++;
                   }
@@ -156,8 +176,6 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
 
       // Delete the album node.
       $album->delete();
-      // Succès : réinitialiser le compteur de tentatives (BUG-15).
-      \Drupal::state()->delete('media_album_av.deletion_attempts.' . $album_nid);
 
       // Log result.
       if (!empty($stats['errors'])) {
@@ -182,12 +200,11 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
         '@nid' => $album_nid,
         '@error' => $e->getMessage(),
       ]);
-      // BUG-15 : borner les tentatives pour éviter une boucle infinie.
-      $attempt_key = 'media_album_av.deletion_attempts.' . $album_nid;
-      $attempts = (int) \Drupal::state()->get($attempt_key, 0) + 1;
-      \Drupal::state()->set($attempt_key, $attempts);
+      // BUG-15/N11 : borner les tentatives pour éviter une boucle infinie.
+      // Le compteur voyage dans $data (pas en State) : requeue explicite
+      // avec attempts+1, drop après 3 tentatives (dead-letter).
+      $attempts = (int) ($data['attempts'] ?? 0) + 1;
       if ($attempts >= 3) {
-        \Drupal::state()->delete($attempt_key);
         $this->loggerFactory->get('media_album_av')->error('Album deletion dropped after @attempts attempts for @title (NID @nid).', [
           '@attempts' => $attempts,
           '@title' => $album_title,
@@ -195,8 +212,8 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
         ]);
         return;
       }
-      // Requeue the item for retry.
-      throw new RequeueException();
+      $data['attempts'] = $attempts;
+      \Drupal::queue('media_album_av_album_deletion')->createItem($data);
     }
   }
 
@@ -226,6 +243,46 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
     catch (\Exception $e) {
       $this->loggerFactory->get('media_album_av')->error('Cross-album reference check failed for media @mid: @error', [
         '@mid' => $mid,
+        '@error' => $e->getMessage(),
+      ]);
+      return TRUE;
+    }
+  }
+
+  /**
+   * Checks whether a file entity is still used outside the media being deleted.
+   *
+   * N1 : file.usage tracks every reference (media entities, nodes, ...).
+   * A file shared with another album's media must survive this deletion.
+   * Conservative default: when the usage lookup fails, the file is kept.
+   *
+   * @param \Drupal\file\Entity\File $file
+   *   File entity candidate for deletion.
+   * @param int $exclude_mid
+   *   Media being deleted (its own usage entry is ignored).
+   *
+   * @return bool
+   *   TRUE when the file is used elsewhere (or the check failed: keep it).
+   */
+  protected function isFileUsedElsewhere(File $file, int $exclude_mid): bool {
+    try {
+      $usage = $this->fileUsage->listUsage($file);
+      foreach ($usage as $module => $types) {
+        foreach ($types as $type => $ids) {
+          foreach (array_keys($ids) as $id) {
+            // Ignore the media currently being deleted.
+            if ($module === 'file' && $type === 'media' && (int) $id === $exclude_mid) {
+              continue;
+            }
+            return TRUE;
+          }
+        }
+      }
+      return FALSE;
+    }
+    catch (\Exception $e) {
+      $this->loggerFactory->get('media_album_av')->error('File usage check failed for file @fid: @error', [
+        '@fid' => $file->id(),
         '@error' => $e->getMessage(),
       ]);
       return TRUE;

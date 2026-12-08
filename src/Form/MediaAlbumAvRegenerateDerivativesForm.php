@@ -109,7 +109,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     if (is_numeric($album_id) && (int) $album_id > 0) {
       $form_state->set('media_album_av_album_filter', (int) $album_id);
       $album = \Drupal\node\Entity\Node::load((int) $album_id);
-      $album_title = $album ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
+      // N12 (même classe que SEC-10) : ne pas divulguer le titre d'un album
+      // que l'utilisateur ne peut pas voir.
+      $album_title = ($album && $album->access('view')) ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
       $form['intro'] = [
         '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in the album <strong>@album</strong>. This is useful when you have changed image styles or when derivatives are missing/corrupted.', ['@album' => $album_title]) . '</p>',
       ];

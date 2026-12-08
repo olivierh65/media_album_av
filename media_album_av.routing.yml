@@ -106,6 +106,7 @@ media_album_av.export_done:
   requirements:
     _permission: 'media_album_av.export_import'
     _method: 'POST'
+    _csrf_token: 'TRUE'
 media_album_av.export_upload_status:
   path: '/admin/content/media-album-av/export-upload-status'
   defaults:
@@ -121,6 +122,7 @@ media_album_av.export_upload:
   requirements:
     _permission: 'media_album_av.export_import'
     _method: 'POST'
+    _csrf_token: 'TRUE'
 media_album_av.export_import_progress:
   path: '/admin/content/media-album-av/export-import-progress'
   defaults:
@@ -144,6 +146,7 @@ media_album_av.delete_album:
     _title: 'Delete Media Album'
   requirements:
     _permission: 'media_album_av.delete_album'
+    _entity_access: 'node.delete'
     node: '\d+'
   options:
     _node_operation_route: true

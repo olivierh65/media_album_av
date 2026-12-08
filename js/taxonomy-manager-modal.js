@@ -7,9 +7,30 @@
 
   /**
    * Returns the CSRF token injected via drupalSettings (SEC-1).
+   *
+   * N13 : si le setting est absent (page/JS en cache), repli async vers
+   * /session/token — le token est pré-chargé au premier attach et mis en
+   * cache pour les appels suivants.
    */
+  var csrfTokenCache = null;
+
   function avCsrfToken() {
-    return (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+    if (csrfTokenCache) {
+      return csrfTokenCache;
+    }
+    var direct = (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+    if (direct) {
+      csrfTokenCache = direct;
+      return direct;
+    }
+    // Pré-chargement async (les appels AJAX liront le cache une fois rempli).
+    if (typeof fetch !== 'undefined') {
+      fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
+        .then(function (resp) { return resp.ok ? resp.text() : ''; })
+        .then(function (token) { if (token) { csrfTokenCache = token; } })
+        .catch(function () {});
+    }
+    return '';
   }
 
   /**

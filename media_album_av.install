@@ -18,6 +18,62 @@ use Drupal\taxonomy\Entity\Vocabulary;
 
 
 /**
+ * Implements hook_schema().
+ */
+function media_album_av_schema(): array {
+  $schema['media_album_av_export_history'] = [
+    'description' => 'History of album export packages (BUG-7: indexed table instead of serialized State).',
+    'fields' => [
+      'id' => [
+        'description' => 'Primary key.',
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'nid' => [
+        'description' => 'Exported album node ID.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'destination' => [
+        'description' => 'Package directory URI.',
+        'type' => 'varchar_ascii',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'archives' => [
+        'description' => 'JSON-encoded list of archive URIs.',
+        'type' => 'text',
+        'not null' => FALSE,
+      ],
+      'uid' => [
+        'description' => 'User ID that ran the export.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'created' => [
+        'description' => 'Export timestamp.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'nid' => ['nid'],
+      'created' => ['created'],
+    ],
+  ];
+  return $schema;
+}
+
+/**
  * Implements hook_install().
  */
 function media_album_av_install(): void {
@@ -1113,4 +1169,52 @@ function media_album_av_update_10312(): string {
     $message .= ' ' . t('Created: @list.', ['@list' => implode(', ', $created)]);
   }
   return $message;
+}
+
+/**
+ * Creates the export history table and migrates State entries (BUG-7).
+ *
+ * Moves the serialized State history to an indexed DB table so purges are
+ * simple indexed DELETEs instead of a read-modify-write of a serialized
+ * blob under a global lock.
+ */
+function media_album_av_update_10313(): string {
+  $schema = media_album_av_schema()['media_album_av_export_history'];
+  $connection = \Drupal::database();
+  if (!$connection->schema()->tableExists('media_album_av_export_history')) {
+    $connection->schema()->createTable('media_album_av_export_history', $schema);
+  }
+
+  // Migrate legacy State entries (best-effort, duplicates skipped).
+  $migrated = 0;
+  $history = \Drupal::state()->get('media_album_av.export_history', []);
+  if (is_array($history)) {
+    foreach ($history as $entry) {
+      $destination = $entry['destination'] ?? '';
+      if ($destination === '') {
+        continue;
+      }
+      $exists = (int) $connection->select('media_album_av_export_history', 'h')
+        ->condition('destination', $destination)
+        ->countQuery()
+        ->execute()
+        ->fetchField();
+      if ($exists) {
+        continue;
+      }
+      $connection->insert('media_album_av_export_history')
+        ->fields([
+          'nid' => (int) ($entry['nid'] ?? 0),
+          'destination' => $destination,
+          'archives' => json_encode(array_values($entry['archives'] ?? [])),
+          'uid' => (int) ($entry['uid'] ?? 0),
+          'created' => (int) ($entry['created'] ?? \Drupal::time()->getRequestTime()),
+        ])
+        ->execute();
+      $migrated++;
+    }
+    \Drupal::state()->delete('media_album_av.export_history');
+  }
+
+  return t('Created media_album_av_export_history table; migrated @count legacy State entr(ies).', ['@count' => $migrated]);
 }

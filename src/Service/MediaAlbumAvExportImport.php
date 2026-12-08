@@ -5,7 +5,6 @@ namespace Drupal\media_album_av\Service;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Field\EntityReferenceFieldItemInterface;
 use Drupal\Core\File\FileSystemInterface;
-use Drupal\Core\State\StateInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av_common\Service\MediaSaver;
@@ -66,11 +65,16 @@ class MediaAlbumAvExportImport {
   }
 
   /**
-   * Writes manifest.json atomically (BUG-11).
+   * Writes manifest.json atomically (BUG-11, N6).
    *
    * A crash / disk-full / invalid UTF-8 must never leave a truncated manifest
-   * that the import would later reject: write to a sibling temp file, fsync
-   * via LOCK_EX, then rename over the target.
+   * that the import would later reject: encode with JSON_THROW_ON_ERROR,
+   * write to a sibling temp file, then rename over the target. No
+   * non-atomic fallback: if the temp file cannot be created or renamed, the
+   * old manifest (if any) is left untouched and FALSE is returned, so the
+   * caller aborts the export instead of shipping a corrupt package.
+   * (LOCK_EX is not used: Drupal stream wrappers such as private:// and
+   * s3fs do not support flock(), which used to make every write fail.)
    *
    * @param string $destination
    *   Package directory URI.
@@ -81,55 +85,35 @@ class MediaAlbumAvExportImport {
    *   TRUE on success.
    */
   protected function writeManifest(string $destination, array $manifest): bool {
-    $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-    if ($json === FALSE) {
+    try {
+      $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $e) {
       $this->logger->error('Could not encode manifest for @dir: @error', [
         '@dir' => $destination,
-        '@error' => json_last_error_msg(),
+        '@error' => $e->getMessage(),
       ]);
       return FALSE;
     }
     $path = $destination . '/manifest.json';
     $tmp = $path . '.tmp.' . bin2hex(random_bytes(6));
-    // Pas de LOCK_EX ici : les stream wrappers Drupal (private://, s3fs) ne
-    // supportent pas flock(), ce qui faisait échouer l'écriture et donc la
-    // création de l'archive (plus aucune section de téléchargement).
-    // L'atomicité est garantie par le rename ci-dessous.
     if (@file_put_contents($tmp, $json) === FALSE) {
-      // Repli : écriture directe (ancien comportement) si le fichier
-      // temporaire ne peut pas être créé.
-      if (@file_put_contents($path, $json) === FALSE) {
-        $this->logger->error('Could not write manifest @path.', ['@path' => $path]);
-        return FALSE;
-      }
-      return TRUE;
+      $this->logger->error('Could not write manifest temp file @tmp.', ['@tmp' => $tmp]);
+      return FALSE;
     }
     if (!@rename($tmp, $path)) {
-      // Certains stream wrappers (s3fs) ne supportent pas rename atomique.
-      if (!@copy($tmp, $path)) {
-        $this->logger->error('Could not move manifest @tmp to @path.', ['@tmp' => $tmp, '@path' => $path]);
-        @unlink($tmp);
-        return FALSE;
-      }
       @unlink($tmp);
+      $this->logger->error('Could not move manifest @tmp to @path (rename not supported on this stream wrapper).', [
+        '@tmp' => $tmp,
+        '@path' => $path,
+      ]);
+      return FALSE;
     }
     return TRUE;
   }
 
   /**
-   * The state service (export history).
-   *
-   * @var \Drupal\Core\State\StateInterface
-   */
-  protected $state;
-
-  /**
-   * State key holding the export history.
-   */
-  const EXPORT_HISTORY_KEY = 'media_album_av.export_history';
-
-  /**
-   * Lock name protecting the export history read-modify-write.
+   * Lock name protecting short export-history critical sections.
    */
   const HISTORY_LOCK = 'media_album_av.export_history';
 
@@ -183,13 +167,30 @@ class MediaAlbumAvExportImport {
   }
 
   /**
+   * Validates that a URI lives on an allowed staging scheme (SEC-13).
+   *
+   * Defense-in-depth at the service boundary: callers that bypass the form
+   * (which validates with its own regex) cannot smuggle arbitrary URIs such
+   * as private://some/other/path.zip.part1 into reassembly.
+   *
+   * @param string $uri
+   *   URI to check.
+   *
+   * @return bool
+   *   TRUE when the scheme is an allowed staging scheme.
+   */
+  public static function isStagingUri(string $uri): bool {
+    $scheme = parse_url($uri, PHP_URL_SCHEME);
+    return is_string($scheme) && in_array($scheme, self::STAGING_SCHEMES, TRUE);
+  }
+
+  /**
    * Constructs a MediaAlbumAvExportImport object.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger, ?StateInterface $state = NULL) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger) {
     $this->entityTypeManager = $entity_type_manager;
     $this->fileSystem = $file_system;
     $this->logger = $logger;
-    $this->state = $state ?? \Drupal::state();
   }
 
 /**
@@ -339,7 +340,17 @@ class MediaAlbumAvExportImport {
     $destination = $manifest['destination'];
     $nid = $manifest['nid'] ?? 0;
     unset($manifest['term_paths'], $manifest['mids'], $manifest['destination']);
-    $this->writeManifest($destination, $manifest);
+    // N6 : si le manifest ne peut pas être écrit atomiquement, aborter
+    // l'export plutôt que de livrer un package sans manifest valide.
+    if (!$this->writeManifest($destination, $manifest)) {
+      return [
+        'terms' => 0,
+        'archive' => NULL,
+        'archives' => [],
+        'multipart' => FALSE,
+        'part_size' => $part_size,
+      ];
+    }
     $archive = $this->createArchive($destination);
     $archives = $archive !== NULL ? [$archive] : [];
     $multipart = FALSE;
@@ -364,7 +375,12 @@ class MediaAlbumAvExportImport {
   }
 
   /**
-   * Records an export in the history (state).
+   * Records an export in the history table.
+   *
+   * BUG-7 : the history lives in an indexed DB table (one INSERT per export,
+   * no read-modify-write of a serialized blob). N4 : on lock contention the
+   * insert is retried instead of dropping the entry (a dropped entry would
+   * leave an untracked package on disk that purge treats as an orphan).
    *
    * @param int $nid
    *   Exported album node ID.
@@ -374,22 +390,35 @@ class MediaAlbumAvExportImport {
    *   Archive URIs produced for this export.
    */
   public function recordExport(int $nid, string $destination, array $archives): void {
-    // BUG-7 : read-modify-write du State => verrou pour éviter la perte
-    // d'entrées quand deux exports se terminent en parallèle.
     $lock = \Drupal::lock();
-    if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
-      $this->logger->warning('Could not acquire export history lock to record album @nid.', ['@nid' => $nid]);
-      return;
+    $attempts = 0;
+    while (!$lock->acquire(self::HISTORY_LOCK, 5)) {
+      $attempts++;
+      if ($attempts >= 6) {
+        $this->logger->error('Could not acquire export history lock to record album @nid after @attempts attempts.', [
+          '@nid' => $nid,
+          '@attempts' => $attempts,
+        ]);
+        return;
+      }
+      sleep(1);
     }
     try {
-      $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
-      $history[] = [
-        'nid' => $nid,
-        'destination' => $destination,
-        'archives' => array_values($archives),
-        'created' => \Drupal::time()->getRequestTime(),
-      ];
-      $this->state->set(self::EXPORT_HISTORY_KEY, $history);
+      \Drupal::database()->insert('media_album_av_export_history')
+        ->fields([
+          'nid' => $nid,
+          'destination' => $destination,
+          'archives' => json_encode(array_values($archives)),
+          'uid' => (int) \Drupal::currentUser()->id(),
+          'created' => \Drupal::time()->getRequestTime(),
+        ])
+        ->execute();
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Could not record export of album @nid: @error.', [
+        '@nid' => $nid,
+        '@error' => $e->getMessage(),
+      ]);
     }
     finally {
       $lock->release(self::HISTORY_LOCK);
@@ -412,7 +441,6 @@ class MediaAlbumAvExportImport {
    *   Number of history entries removed.
    */
   public function purgePreviousAlbumExports(int $nid, string $except_destination): int {
-    // BUG-7 : verrouiller le cycle lecture / suppression / écriture.
     $lock = \Drupal::lock();
     if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
       $this->logger->warning('Could not acquire export history lock to purge album @nid.', ['@nid' => $nid]);
@@ -420,19 +448,23 @@ class MediaAlbumAvExportImport {
     }
     try {
       $removed = 0;
-      $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
-      $kept = [];
-      foreach ($history as $entry) {
-        if (($entry['nid'] ?? 0) === $nid && ($entry['destination'] ?? '') !== $except_destination) {
-          $this->deleteExportPackage($entry);
-          $removed++;
-        }
-        else {
-          $kept[] = $entry;
-        }
+      $rows = \Drupal::database()->select('media_album_av_export_history', 'h')
+        ->fields('h', ['id', 'destination', 'archives'])
+        ->condition('nid', $nid)
+        ->condition('destination', $except_destination, '<>')
+        ->execute()
+        ->fetchAllAssoc('id');
+      foreach ($rows as $id => $row) {
+        $this->deleteExportPackage([
+          'destination' => $row->destination,
+          'archives' => json_decode($row->archives ?? '[]', TRUE) ?: [],
+        ]);
+        \Drupal::database()->delete('media_album_av_export_history')
+          ->condition('id', $id)
+          ->execute();
+        $removed++;
       }
       if ($removed > 0) {
-        $this->state->set(self::EXPORT_HISTORY_KEY, $kept);
         $this->logger->info('Purged @count previous export(s) of album @nid.', [
           '@count' => $removed,
           '@nid' => $nid,
@@ -524,72 +556,91 @@ class MediaAlbumAvExportImport {
    *   ['entries' => int, 'orphans' => int] removed counts.
    */
   public function purgeExpiredExports(int $max_age): array {
-    // BUG-6 : TOCTOU sur l'historique => un seul purge à la fois.
-    $lock = \Drupal::lock();
-    if (!$lock->acquire(self::HISTORY_LOCK, 30)) {
-      $this->logger->warning('Could not acquire export history lock to purge expired exports.');
-      return ['entries' => 0, 'orphans' => 0];
-    }
-    try {
+    // BUG-6/BUG-7 : l'historique est une table indexée — la purge des
+    // entrées est un simple DELETE WHERE created <= cutoff, sans
+    // read-modify-write d'un blob sérialisé. N10 : le verrou n'est pris que
+    // pour de courtes sections critiques (une ligne à la fois), jamais pour
+    // toute la boucle de suppression sur disque.
     $now = \Drupal::time()->getRequestTime();
     $removed_entries = 0;
     $removed_orphans = 0;
+    $connection = \Drupal::database();
 
-    $history = $this->state->get(self::EXPORT_HISTORY_KEY, []);
-    $kept = [];
+    $cutoff = $max_age > 0 ? $now - $max_age : $now;
+    $rows = $connection->select('media_album_av_export_history', 'h')
+      ->fields('h', ['id', 'destination', 'archives', 'created'])
+      ->condition('created', $cutoff, '<=')
+      ->execute()
+      ->fetchAllAssoc('id');
     $known_destinations = [];
-    foreach ($history as $entry) {
-      $created = $entry['created'] ?? $now;
-      $known_destinations[$entry['destination'] ?? ''] = TRUE;
-      if ($max_age >= 0 && ($now - $created) >= $max_age) {
-        $this->deleteExportPackage($entry);
-        $removed_entries++;
+    foreach ($rows as $id => $row) {
+      $known_destinations[$row->destination] = TRUE;
+      $this->deleteExportPackage([
+        'destination' => $row->destination,
+        'archives' => json_decode($row->archives ?? '[]', TRUE) ?: [],
+      ]);
+      $lock = \Drupal::lock();
+      if ($lock->acquire(self::HISTORY_LOCK, 5)) {
+        try {
+          $connection->delete('media_album_av_export_history')
+            ->condition('id', $id)
+            ->execute();
+          $removed_entries++;
+        }
+        finally {
+          $lock->release(self::HISTORY_LOCK);
+        }
       }
       else {
-        $kept[] = $entry;
+        $this->logger->warning('Could not acquire export history lock to delete entry @id; files already removed, entry kept for next run.', [
+          '@id' => $id,
+        ]);
       }
-    }
-    if ($removed_entries > 0) {
-      $this->state->set(self::EXPORT_HISTORY_KEY, $kept);
     }
 
     // Orphelins : dossiers sous la base avec manifest.json du module, sans
     // entrée d'historique, plus vieux que $max_age. Vérification stricte :
     // le manifest doit contenir version + nid + album (signature du module).
-    $base_real = $this->fileSystem->realpath(self::EXPORT_BASE_URI);
-    if ($base_real && is_dir($base_real)) {
-      foreach (scandir($base_real) as $name) {
-        if ($name === '.' || $name === '..') {
-          continue;
-        }
-        $candidate = self::EXPORT_BASE_URI . '/' . $name;
-        if (isset($known_destinations[$candidate])) {
-          continue;
-        }
-        $real_candidate = $base_real . '/' . $name;
-        if (!is_dir($real_candidate)) {
-          continue;
-        }
-        $manifest_path = $real_candidate . '/manifest.json';
-        if (!is_file($manifest_path)) {
-          continue;
-        }
-        $manifest = json_decode(@file_get_contents($manifest_path), TRUE);
-        if (!is_array($manifest) || !isset($manifest['version'], $manifest['nid'], $manifest['album'])) {
-          continue;
-        }
-        if ($max_age >= 0 && ($now - (int) @filemtime($manifest_path)) < $max_age) {
-          continue;
-        }
-        // Supprimer le dossier orphelin + archives soeurs éventuelles.
-        $this->fileSystem->deleteRecursive($real_candidate);
-        foreach (glob($real_candidate . '.zip*') ?: [] as $sibling) {
-          if (is_file($sibling)) {
-            @unlink($sibling);
+    // N5 : quand $max_age vaut 0 (purge tout), on ne touche JAMAIS aux
+    // dossiers sans entrée d'historique — un export en cours (writeManifest
+    // fait, recordExport pas encore) n'a pas encore d'entrée et serait
+    // sinon supprimé comme orphelin (TOCTOU).
+    if ($max_age > 0) {
+      $base_real = $this->fileSystem->realpath(self::EXPORT_BASE_URI);
+      if ($base_real && is_dir($base_real)) {
+        foreach (scandir($base_real) as $name) {
+          if ($name === '.' || $name === '..') {
+            continue;
           }
+          $candidate = self::EXPORT_BASE_URI . '/' . $name;
+          if (isset($known_destinations[$candidate])) {
+            continue;
+          }
+          $real_candidate = $base_real . '/' . $name;
+          if (!is_dir($real_candidate)) {
+            continue;
+          }
+          $manifest_path = $real_candidate . '/manifest.json';
+          if (!is_file($manifest_path)) {
+            continue;
+          }
+          $manifest = json_decode(@file_get_contents($manifest_path), TRUE);
+          if (!is_array($manifest) || !isset($manifest['version'], $manifest['nid'], $manifest['album'])) {
+            continue;
+          }
+          if (($now - (int) @filemtime($manifest_path)) < $max_age) {
+            continue;
+          }
+          // Supprimer le dossier orphelin + archives soeurs éventuelles.
+          $this->fileSystem->deleteRecursive($real_candidate);
+          foreach (glob($real_candidate . '.zip*') ?: [] as $sibling) {
+            if (is_file($sibling)) {
+              @unlink($sibling);
+            }
+          }
+          $removed_orphans++;
+          $this->logger->info('Purged orphan export directory @dir.', ['@dir' => $candidate]);
         }
-        $removed_orphans++;
-        $this->logger->info('Purged orphan export directory @dir.', ['@dir' => $candidate]);
       }
     }
 
@@ -597,10 +648,6 @@ class MediaAlbumAvExportImport {
       $this->logger->info('Purged @count expired export(s).', ['@count' => $removed_entries]);
     }
     return ['entries' => $removed_entries, 'orphans' => $removed_orphans];
-    }
-    finally {
-      $lock->release(self::HISTORY_LOCK);
-    }
   }
 
   /**
@@ -879,6 +926,19 @@ class MediaAlbumAvExportImport {
   const COMBINE_TIME_BUDGET = 20;
 
   public function combineWithProgress(string $archive_uri, array $parts, array &$context): ?string {
+    // SEC-13 : refuser les URIs hors staging dès la frontière du service.
+    if (!self::isStagingUri($archive_uri)) {
+      $this->logger->error('Refusing to assemble archive outside staging schemes: @uri.', ['@uri' => $archive_uri]);
+      $context['finished'] = 1;
+      return NULL;
+    }
+    foreach ($parts as $part_uri) {
+      if (!self::isStagingUri($part_uri)) {
+        $this->logger->error('Refusing to assemble part outside staging schemes: @uri.', ['@uri' => $part_uri]);
+        $context['finished'] = 1;
+        return NULL;
+      }
+    }
     if (empty($parts)) {
       return file_exists($archive_uri) ? $archive_uri : NULL;
     }
@@ -1044,6 +1104,12 @@ class MediaAlbumAvExportImport {
   public function assembleWithProgress(string|array $source, array &$context, ?string $staging_scheme = NULL): ?string {
     $scheme = self::resolveStagingScheme($staging_scheme);
     if (is_string($source)) {
+      // SEC-13 : refuser les sources hors staging dès la frontière du service.
+      if (!self::isStagingUri($source)) {
+        $this->logger->error('Refusing import source outside staging schemes: @uri.', ['@uri' => $source]);
+        $context['finished'] = 1;
+        return NULL;
+      }
       if (substr($source, -4) === '.zip') {
         return $source;
       }
@@ -1197,7 +1263,11 @@ class MediaAlbumAvExportImport {
    */
   public function preparePartsForCombine(array $part_uris, ?string $staging_scheme = NULL): ?array {
     $part_uris = array_values(array_filter($part_uris));
+    // SEC-13 : ne jamais réassembler des URIs hors staging, même si un
+    // appelant contourne la validation du formulaire.
+    $part_uris = array_values(array_filter($part_uris, [self::class, 'isStagingUri']));
     if (empty($part_uris)) {
+      $this->logger->error('No import parts on an allowed staging scheme.');
       return NULL;
     }
     // Cas simple : un seul .zip complet.
@@ -1394,6 +1464,15 @@ class MediaAlbumAvExportImport {
         elseif (file_exists($thumbnail->getFileUri()) && @copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
           $entry['files']['thumbnail'] = $relative;
         }
+        else {
+          // N9 : ne pas dropper silencieusement — le manifest doit refléter
+          // l'échec pour que l'import ne confonde pas avec une absence.
+          $this->logger->warning('Could not copy thumbnail @uri for media @mid; export entry marked partial.', [
+            '@uri' => $thumbnail->getFileUri(),
+            '@mid' => $media->id(),
+          ]);
+          $entry['thumbnail_missing'] = TRUE;
+        }
       }
     }
 
@@ -1498,6 +1577,16 @@ class MediaAlbumAvExportImport {
       return NULL;
     }
 
+    // SEC-17 : le vid vient d'un manifest importé (non trusted) — refuser
+    // tout ce qui n'est pas un identifiant de vocabulaire valide avant de
+    // créer quoi que ce soit.
+    if (!preg_match('/^[a-z0-9_]{1,32}$/', $vocabulary_id)) {
+      $this->logger->error('Refusing to create vocabulary from manifest: invalid vid @vid.', [
+        '@vid' => substr((string) $vocabulary_id, 0, 64),
+      ]);
+      return NULL;
+    }
+
     $vocabulary = Vocabulary::load($vocabulary_id);
     if (!$vocabulary) {
       $vocabulary = Vocabulary::create(['vid' => $vocabulary_id, 'name' => $vocabulary_id]);
@@ -1584,11 +1673,13 @@ class MediaAlbumAvExportImport {
       // Create the source File entity for the planned target URI, even though
       // the binary is not present on disk yet. The file will be "found" by URI
       // once it is copied to that location (same relative path, other root).
+      // N8 : status=0 (temporary) tant que le binaire n'est pas copié — un
+      // status=1 permanent sur un fichier absent casserait les listings.
       $file = NULL;
       if ($target_uri !== '') {
         $file = \Drupal\file\Entity\File::create([
           'uri' => $target_uri,
-          'status' => 1,
+          'status' => 0,
         ]);
         try {
           $file->save();
@@ -1598,11 +1689,13 @@ class MediaAlbumAvExportImport {
         }
       }
 
-      // Create the media entity and link the source field to the file fid.
+      // N8 : en mode no_files le binaire n'existe pas encore — le média
+      // est créé non publié pour ne pas exposer de référence cassée. Il
+      // sera publié quand le binaire sera copié à l'URI cible.
       $media = $this->entityTypeManager->getStorage('media')->create([
         'bundle' => $entry['bundle'],
         'name' => $entry['name'],
-        'status' => $entry['status'] ? 1 : 0,
+        'status' => ($no_files ? 0 : ($entry['status'] ? 1 : 0)),
       ]);
       if ($file instanceof FileInterface && $source_field !== '' && $media->hasField($source_field)) {
         $media->set($source_field, [
@@ -1618,6 +1711,12 @@ class MediaAlbumAvExportImport {
           $media->set($field_name, $field_values);
         }
         catch (\Throwable $e) {
+          // N8 : ne jamais avaler silencieusement — tracer le champ fautif.
+          $this->logger->warning('Could not set field @field on imported media @name: @error.', [
+            '@field' => $field_name,
+            '@name' => $entry['name'] ?? '',
+            '@error' => $e->getMessage(),
+          ]);
         }
       }
       try {

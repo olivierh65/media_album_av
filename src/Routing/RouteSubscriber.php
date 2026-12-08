@@ -14,11 +14,10 @@ class RouteSubscriber extends RouteSubscriberBase {
    * {@inheritdoc}
    */
   protected function alterRoutes(RouteCollection $collection) {
-    // On cible la route native de Drupal pour les fichiers privés.
+    // SEC-16: only hijack the album-scoped routes. system.files (public
+    // downloads site-wide) stays with core so a regression here cannot
+    // break serving of every private/public file on the site.
     if ($route = $collection->get('system.private_file_download')) {
-      $route->setDefault('_controller', '\Drupal\media_album_av\Controller\AlbumFileDownloadController::download');
-    }
-    if ($route = $collection->get('system.files')) {
       $route->setDefault('_controller', '\Drupal\media_album_av\Controller\AlbumFileDownloadController::download');
     }
     if ($route = $collection->get('image.style_private')) {

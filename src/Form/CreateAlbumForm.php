@@ -386,77 +386,6 @@ class CreateAlbumForm extends FormBase {
   }
 
   /**
-   * Get vocabulary terms organized hierarchically.
-   *
-   * @param string $vocabulary_id
-   *   The vocabulary ID.
-   *
-   * @return array
-   *   Array of terms with hierarchy.
-   */
-  private function getVocabularyTerms($vocabulary_id) {
-    try {
-      $terms = $this->entityTypeManager
-        ->getStorage('taxonomy_term')
-        ->loadByProperties(['vid' => $vocabulary_id]);
-
-      return $terms;
-    }
-    catch (\Exception $e) {
-      return [];
-    }
-  }
-
-  /**
-   * Format taxonomy terms for select element with hierarchy.
-   *
-   * @param array $terms
-   *   Array of taxonomy terms.
-   *
-   * @return array
-   *   Formatted options array.
-   */
-  private function formatTermsForSelect(array $terms) {
-    $options = [];
-
-    // Group by parent.
-    $by_parent = [];
-    foreach ($terms as $term) {
-      $parent = $term->parent ? $term->parent->target_id : 0;
-      if (!isset($by_parent[$parent])) {
-        $by_parent[$parent] = [];
-      }
-      $by_parent[$parent][] = $term;
-    }
-
-    // Build hierarchy.
-    $this->buildTermOptions($options, $by_parent, 0, '');
-
-    return $options;
-  }
-
-  /**
-   * Recursively build term options with indentation.
-   *
-   * @param array $options
-   *   Options array to populate.
-   * @param array $by_parent
-   *   Terms grouped by parent.
-   * @param int $parent_id
-   *   Current parent ID.
-   * @param string $prefix
-   *   Prefix for indentation.
-   */
-  private function buildTermOptions(array &$options, array $by_parent, $parent_id = 0, $prefix = '') {
-    if (isset($by_parent[$parent_id])) {
-      foreach ($by_parent[$parent_id] as $term) {
-        $options[$term->id()] = $prefix . $term->getName();
-        $this->buildTermOptions($options, $by_parent, $term->id(), $prefix . '-- ');
-      }
-    }
-  }
-
-  /**
    * Get the directory vocabulary ID.
    *
    * @return string|null
@@ -539,17 +468,15 @@ class CreateAlbumForm extends FormBase {
         'status' => 1,
       ];
 
-      // Add date if provided.
-      if (!empty($values['album_info']['date'])) {
-        $date_field = $this->albumConfig->getDateField();
-        $node_data[$date_field] = [
-          'value' => $values['album_info']['date'],
-        ];
-      }
-      else {
-        // Set to 0 if no date provided.
-        $date_field = $this->albumConfig->getDateField();
-        $node_data[$date_field] = 0;
+      // Add date if provided. Never write to an empty field name when the
+      // date field is not configured (BUG-17).
+      $date_field = $this->albumConfig->getDateField();
+      if ($date_field !== '') {
+        // Champ date vide : [] (cohérence de type avec ['value' => ...],
+        // jamais 0 qui corromprait un champ datetime).
+        $node_data[$date_field] = !empty($values['album_info']['date'])
+          ? ['value' => $values['album_info']['date']]
+          : [];
       }
 
       // Add taxonomy references if configured.
@@ -842,60 +769,4 @@ class CreateAlbumForm extends FormBase {
       'hierarchy' => [],
     ];
   }
-
-  /**
-   * Apply hierarchy changes to taxonomy terms.
-   *
-   * @param array $hierarchy
-   *   Array of term objects with id, parent_id, and weight.
-   *
-   * @throws \Exception
-   */
-  private function applyTaxonomyHierarchy(array $hierarchy) {
-    $termStorage = $this->entityTypeManager->getStorage('taxonomy_term');
-
-    foreach ($hierarchy as $item) {
-      if (empty($item['id'])) {
-        continue;
-      }
-
-      try {
-        $term = $termStorage->load($item['id']);
-        if (!$term) {
-          continue;
-        }
-
-        $parent_id = $item['parent_id'] ?? 0;
-        $weight = $item['weight'] ?? 0;
-
-        // Only update if parent or weight has changed.
-        $currentParent = $term->getParentTarget();
-        $currentParentId = $currentParent ? $currentParent->id() : 0;
-        $currentWeight = (int) $term->getWeight();
-
-        $parentChanged = $currentParentId !== $parent_id;
-        $weightChanged = $currentWeight !== $weight;
-
-        if ($parentChanged) {
-          $term->setParent($parent_id);
-        }
-
-        if ($weightChanged) {
-          $term->set('weight', $weight);
-        }
-
-        if ($parentChanged || $weightChanged) {
-          $term->save();
-        }
-      }
-      catch (\Exception $e) {
-        // Log but don't fail the whole operation.
-        $this->getLogger('media_album_av')->error(
-          'Error updating taxonomy term parent: @error',
-          ['@error' => $e->getMessage()]
-        );
-      }
-    }
-  }
-
 }

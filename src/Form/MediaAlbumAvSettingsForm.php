@@ -8,6 +8,7 @@ use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperInterface;
+use Drupal\media_album_av\Service\AlbumConfigService;
 
 /**
  * Configuration form for Media Album AV settings.
@@ -131,7 +132,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // Get available fields for the node that can store grouping configuration.
-    $node_grouping_config_field = $this->getNodeStringLongFields();
+    $node_grouping_config_field = $this->getNodeStringLongFields($album_content_type);
 
     $form['grouping']['grouping_config_field'] = [
       '#type' => 'select',
@@ -321,7 +322,27 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // ==========================================
-    // 1d. VIDEO (encodeur + diagnostic)
+    // 1d. SECURITY (download tokens)
+    // ==========================================
+    $form['security'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Security'),
+      '#group' => 'tabs',
+      '#open' => FALSE,
+    ];
+
+    $form['security']['secure_token_ttl'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Download token lifetime (seconds)'),
+      '#description' => $this->t('How long signed file download URLs stay valid. Shorter is safer against leaked URLs. Default: 3600 (1 hour), max: 86400 (24 hours).'),
+      '#default_value' => $config->get('secure_token_ttl') ?? 3600,
+      '#min' => 60,
+      '#max' => 86400,
+      '#required' => TRUE,
+    ];
+
+    // ==========================================
+    // 1e. VIDEO (encodeur + diagnostic)
     // ==========================================
     $form['video'] = [
       '#type' => 'details',
@@ -404,14 +425,14 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // Get the accepted media bundle types from the node field configuration.
-    $accepted_bundles = $this->getAcceptedMediaBundles();
+    $accepted_bundles = $this->getAcceptedMediaBundles($album_content_type);
 
     if (empty($accepted_bundles)) {
       $form['media_authors']['no_media_types'] = [
         '#type' => 'markup',
         '#markup' => '<p>' . $this->t('No media types are configured for this content type.') . '</p>',
       ];
-      return $form;
+      return parent::buildForm($form, $form_state);
     }
 
     // Load only the accepted media types.
@@ -426,7 +447,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         '#type' => 'markup',
         '#markup' => '<p>' . $this->t('No media types available.') . '</p>',
       ];
-      return $form;
+      return parent::buildForm($form, $form_state);
     }
 
     // Create fieldset for each media type inside the media_authors tab.
@@ -630,11 +651,11 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return array<string>
    *   Array of accepted media bundle IDs.
    */
-  private function getAcceptedMediaBundles(): array {
+  private function getAcceptedMediaBundles(string $content_type = 'media_album_av'): array {
     $field_manager = $this->entityFieldManager;
 
     // Get field definitions for the media_album_av node type.
-    $node_fields = $field_manager->getFieldDefinitions('node', 'media_album_av');
+    $node_fields = $field_manager->getFieldDefinitions('node', $content_type);
 
     // Find the media reference field.
     foreach ($node_fields as $field_name => $field_def) {
@@ -681,6 +702,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('prefered_media_directory', $values['album']['prefered_media_directory']);
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));
+    $config->set('secure_token_ttl', max(60, min(86400, (int) ($values['security']['secure_token_ttl'] ?? 3600))));
     $config->set('video_encoder', $values['video']['video_encoder'] ?? 'auto');
     $allowed_levels = ['debug', 'info', 'notice', 'warning', 'error', 'none'];
     $log_levels = [];
@@ -705,10 +727,14 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         $media_type_id = array_pop($parts) ?? $key;
         $field_name = implode('|', $parts);
         $autocreate = (bool) ($settings['autocreate'] ?? FALSE);
-        $cleaned_author_fields[$media_type_id] = [
-          'field_name' => $field_name,
-          'autocreate' => $autocreate,
-        ];
+        // N15 : même guard que category_fields — ne jamais stocker un
+        // field_name vide (clé corrompue '|media_type_id').
+        if (!empty($field_name)) {
+          $cleaned_author_fields[$media_type_id] = [
+            'field_name' => $field_name,
+            'autocreate' => $autocreate,
+          ];
+        }
       }
     }
     $config->set('author_fields', $cleaned_author_fields)->save();
@@ -834,7 +860,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    *   "public", "private" or "albumav".
    */
   private function applyStorageLocation(string $scheme): void {
-    if (!in_array($scheme, ['public', 'private', 'albumav'], TRUE)) {
+    if (!AlbumConfigService::isAllowedStorageScheme($scheme)) {
       $scheme = 'private';
     }
 
@@ -858,10 +884,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * @return array<string, string>
    *   Array of string_long field options.
    */
-  private function getNodeStringLongFields(): array {
+  private function getNodeStringLongFields(string $content_type = 'media_album_av'): array {
     $options = [];
 
-    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', 'media_album_av');
+    $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
 
     foreach ($field_definitions as $field_name => $field_def) {
       if ($field_def->getType() === 'string_long') {

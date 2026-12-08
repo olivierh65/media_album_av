@@ -7,9 +7,30 @@
 
   /**
    * Returns the CSRF token injected via drupalSettings (SEC-1).
+   *
+   * N13 : si le setting est absent (page/JS en cache), repli async vers
+   * /session/token — le token est pré-chargé au premier attach et mis en
+   * cache pour les appels suivants.
    */
+  var csrfTokenCache = null;
+
   function avCsrfToken() {
-    return (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+    if (csrfTokenCache) {
+      return csrfTokenCache;
+    }
+    var direct = (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+    if (direct) {
+      csrfTokenCache = direct;
+      return direct;
+    }
+    // Pré-chargement async (les appels AJAX liront le cache une fois rempli).
+    if (typeof fetch !== 'undefined') {
+      fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
+        .then(function (resp) { return resp.ok ? resp.text() : ''; })
+        .then(function (token) { if (token) { csrfTokenCache = token; } })
+        .catch(function () {});
+    }
+    return '';
   }
 
   /**
@@ -27,9 +48,6 @@
           // Mark as initialized
           modal.data('initialized', true);
 
-          // Initialize modal events
-          initializeModalEvents(modal);
-
           // Load and initialize jsTree
           loadTaxonomyTree(modal, vocabularyId);
 
@@ -39,17 +57,6 @@
       });
     }
   };
-
-  /**
-   * Initialize modal events.
-   *
-   * @param {jQuery} modal
-   *   The modal element.
-   */
-  function initializeModalEvents(modal) {
-    // Handled by album-forms.js now
-    // Just keep this for compatibility
-  }
 
   /**
    * Load taxonomy tree with jsTree.
@@ -135,13 +142,14 @@
 
           // AJAX call to update parent
           $.ajax({
-            url: '/admin/content/media-album/taxonomy/move-term',
+            url: '/admin/media_album_av_common/directory/move-term',
             type: 'POST',
             contentType: 'application/json',
             headers: { 'X-CSRF-Token': avCsrfToken() },
             data: JSON.stringify({
               term_id: nodeId,
               parent_id: newParentId,
+              weights: {},
             }),
             success: function (response) {
               if (!response.success) {
@@ -207,7 +215,7 @@
     const nameInput = modal.find('#term-name');
     const descriptionInput = modal.find('#term-description');
     const parentSelect = modal.find('#term-parent');
-    const addTermUrl = '/admin/content/media-album/taxonomy/' + vocabularyId + '/add-term';
+    const addTermUrl = '/admin/media_album_av_common/directory/create-term';
 
     addBtn.on('click', function (e) {
       e.preventDefault();
@@ -222,6 +230,8 @@
         name: termName,
         description: descriptionInput.val(),
         parent: parentSelect.val() || 0,
+        parent_id: parentSelect.val() || 0,
+        vocabulary_id: vocabularyId,
       };
 
       addBtn.prop('disabled', true).text(Drupal.t('Adding...'));
@@ -278,13 +288,14 @@
   function showMessage(modal, message, type) {
     const messageContainer = modal.find('.modal-body');
     const alertClass = type === 'success' ? 'alert-success' : 'alert-error';
-    const alertHtml = '<div class="alert ' + alertClass + '">' + message + '</div>';
+    // SEC-7 : textContent plutôt que concaténation HTML.
+    const alert = $('<div>').addClass('alert ' + alertClass).text(message);
 
     const existingAlert = messageContainer.find('.alert');
     if (existingAlert.length > 0) {
-      existingAlert.replaceWith(alertHtml);
+      existingAlert.replaceWith(alert);
     } else {
-      messageContainer.prepend(alertHtml);
+      messageContainer.prepend(alert);
     }
 
     // Auto-remove success messages
@@ -306,7 +317,7 @@
    *   The tree container element.
    */
   function deleteTerm(termId, treeContainer) {
-    const deleteUrl = '/admin/content/media-album/taxonomy/delete-term';
+    const deleteUrl = '/admin/media_album_av_common/directory/delete-term';
 
     $.ajax({
       url: deleteUrl,
@@ -340,20 +351,5 @@
     window.open(editUrl, 'term_editor', 'width=800,height=600');
   }
 
-  /**
-   * Close modal.
-   *
-   * @param {jQuery} modal
-   *   The modal element.
-   */
-  function closeModal(modal) {
-    // Unbind keyboard event
-    $(document).off('keydown.taxonomy-modal');
-
-    // Fade out and remove
-    modal.fadeOut(function () {
-      modal.remove();
-    });
-  }
 
 })(Drupal, jQuery);

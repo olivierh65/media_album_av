@@ -10,6 +10,24 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 class AlbumConfigService {
 
   /**
+   * Storage schemes allowed for album files.
+   */
+  const ALLOWED_STORAGE_SCHEMES = ['public', 'private', 'albumav'];
+
+  /**
+   * Checks whether a storage scheme is allowed for album files.
+   *
+   * @param string|null $scheme
+   *   Scheme to check.
+   *
+   * @return bool
+   *   TRUE if the scheme is one of 'public', 'private' or 'albumav'.
+   */
+  public static function isAllowedStorageScheme(?string $scheme): bool {
+    return in_array($scheme, self::ALLOWED_STORAGE_SCHEMES, TRUE);
+  }
+
+  /**
    * The config factory.
    *
    * @var \Drupal\Core\Config\ConfigFactoryInterface
@@ -138,7 +156,7 @@ class AlbumConfigService {
   public function getPreferredStorageLocation(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     $scheme = $config->get('prefered_storage_location');
-    return in_array($scheme, ['public', 'private', 'albumav'], TRUE) ? $scheme : 'private';
+    return self::isAllowedStorageScheme($scheme) ? $scheme : 'private';
   }
 
   /**

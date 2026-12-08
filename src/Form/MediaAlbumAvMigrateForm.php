@@ -132,7 +132,7 @@ class MediaAlbumAvMigrateForm extends FormBase {
       'title' => $this->t('Migrating album media storage'),
       'operations' => $operations,
       'finished' => [static::class, 'finished'],
-      'file' => \Drupal::service('extension.list.module')->getPath('media_album_av') . '/src/Form/MediaAlbumAvMigrateForm.php',
+      'file' => __FILE__,
     ]);
   }
 

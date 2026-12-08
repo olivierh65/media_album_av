@@ -13,8 +13,8 @@ namespace Drupal\media_album_av\Form;
   use Drupal\media_album_s3\Service\VideoThumbnailGenerator;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+  use Drupal\Core\Url;
   use Symfony\Component\DependencyInjection\ContainerInterface;
-  use Drupal\Core\Entity\EntityTypeManagerInterface as EntityTypeManagerInterfaceAlias;
 
 /**
  * Form to regenerate image style derivatives for album media.
@@ -91,13 +91,15 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     // Remember where the batch was launched from (dashboard in most cases)
     // so batchFinished() can redirect back there.
+    // BUG-18 : n'accepter qu'un chemin interne (rejette //evil.com et les
+    // URLs absolues), via Url::fromUserInput().
     $destination = \Drupal::request()->query->get('destination');
-    if (is_string($destination) && $destination !== '') {
+    if (is_string($destination) && $this->isSafeReturnPath($destination)) {
       $form_state->set('media_album_av_return_destination', $destination);
     }
     elseif ($form_state->get('media_album_av_return_destination') === NULL) {
       $referer = \Drupal::request()->headers->get('referer');
-      if (is_string($referer) && $referer !== '') {
+      if (is_string($referer) && $this->isSafeReturnPath($referer)) {
         $form_state->set('media_album_av_return_destination', $referer);
       }
     }
@@ -107,7 +109,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     if (is_numeric($album_id) && (int) $album_id > 0) {
       $form_state->set('media_album_av_album_filter', (int) $album_id);
       $album = \Drupal\node\Entity\Node::load((int) $album_id);
-      $album_title = $album ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
+      // N12 (même classe que SEC-10) : ne pas divulguer le titre d'un album
+      // que l'utilisateur ne peut pas voir.
+      $album_title = ($album && $album->access('view')) ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
       $form['intro'] = [
         '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in the album <strong>@album</strong>. This is useful when you have changed image styles or when derivatives are missing/corrupted.', ['@album' => $album_title]) . '</p>',
       ];
@@ -231,9 +235,6 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     if (!empty($style_ids)) {
       $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force]);
     }
-
-    // Finish operation.
-    $batch->addOperation([$this, 'finishBatch'], []);
 
     batch_set($batch->toArray());
     $form_state->setRebuild(TRUE);
@@ -545,14 +546,6 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   }
 
   /**
-   * Batch operation: finish.
-   */
-  public function finishBatch(array &$context): void {
-    // Nothing to do, just finish.
-    $context['finished'] = 1;
-  }
-
-  /**
    * Batch finished callback.
    */
   public function batchFinished(bool $success, array $results, array $operations): void {
@@ -568,7 +561,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     try {
       $destination = \Drupal::service('tempstore.private')->get('media_album_av')->get('regenerate_return_destination');
       \Drupal::service('tempstore.private')->get('media_album_av')->delete('regenerate_return_destination');
-      if (is_string($destination) && $destination !== '' && str_starts_with($destination, '/')) {
+      if (is_string($destination) && $this->isSafeReturnPath($destination)) {
         $response = new \Symfony\Component\HttpFoundation\RedirectResponse($destination);
         $response->send();
       }
@@ -578,4 +571,27 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
   }
 
+  /**
+   * Checks that a return destination is a safe internal path.
+   */
+  private function isSafeReturnPath(string $path): bool {
+    if ($path === '' || str_starts_with($path, '//')) {
+      return FALSE;
+    }
+    try {
+      // Relative internal path.
+      if (str_starts_with($path, '/')) {
+        return !Url::fromUserInput($path)->isExternal();
+      }
+      // Absolute URL: accept it only when it targets the current host.
+      $host = parse_url($path, PHP_URL_HOST);
+      if (!$host || strcasecmp($host, \Drupal::request()->getHost()) !== 0) {
+        return FALSE;
+      }
+      return TRUE;
+    }
+    catch (\Throwable $e) {
+      return FALSE;
+    }
+  }
 }

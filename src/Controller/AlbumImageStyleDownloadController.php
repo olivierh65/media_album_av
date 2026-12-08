@@ -3,7 +3,7 @@
 namespace Drupal\media_album_av\Controller;
 
 use Drupal\image\Controller\ImageStyleDownloadController;
-use Drupal\media_album_av\Service\SecureTokenService;
+use Drupal\media_album_av\Controller\AlbumFileDownloadController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -13,6 +13,10 @@ use Symfony\Component\HttpFoundation\Response;
  * This controller extends ImageStyleDownloadController but uses a simpler
  * constructor to avoid issues with s3fs route subscriber during container build.
  * Dependencies are retrieved via \Drupal::service() for compatibility.
+ *
+ * Security (SEC-15): same confinement as AlbumFileDownloadController — the
+ * ?file= target cannot traverse, the HMAC token is bound to the exact file
+ * value, and the generated derivative must stay under the scheme root.
  */
 class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
 
@@ -20,8 +24,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
    * {@inheritdoc}
    */
   public function deliver(Request $request, $scheme, \Drupal\image\ImageStyleInterface $image_style, string $required_derivative_scheme): Response {
-    // Build the derivative URI via Drupal API.
-    $source_uri = $scheme . '://' . $request->query->get('file');
+    $target = $request->query->get('file');
     $n_id = $request->query->get('n_id');
     $m_id = $request->query->get('m_id');
 
@@ -29,6 +32,14 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
     if (!is_numeric($n_id) || $n_id <= 0) {
       return parent::deliver($request, $scheme, $image_style, $required_derivative_scheme);
     }
+
+    // Confine the file target (SEC-15) before building any URI.
+    if (!is_string($target) || !AlbumFileDownloadController::isSafeFileTarget($target)) {
+      return parent::deliver($request, $scheme, $image_style, $required_derivative_scheme);
+    }
+
+    // Build the derivative URI via Drupal API.
+    $source_uri = $scheme . '://' . $target;
 
     $derivative_uri = $image_style->buildUri($source_uri);
 
@@ -40,7 +51,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
     if ($node && $node->access('view')) {
       /** @var \Drupal\media_album_av\Service\SecureTokenService $secure_token_service */
       $secure_token_service = \Drupal::service('media_album_av.secure_token');
-      if ($scheme === 'private' && $secure_token_service->validateToken($request, \Drupal::currentUser())) {
+      if ($scheme === 'private' && $secure_token_service->validateToken($request, \Drupal::currentUser(), $target)) {
         $file_system = \Drupal::service('file_system');
         $realpath = $file_system->realpath($derivative_uri);
 
@@ -48,7 +59,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
         if (!$realpath || !file_exists($realpath)) {
           try {
             $source_realpath = $file_system->realpath($source_uri);
-            if ($source_realpath && file_exists($source_realpath)) {
+            if ($source_realpath && file_exists($source_realpath) && AlbumFileDownloadController::isUnderSchemeRoot($source_realpath, $scheme)) {
               $directory = $file_system->dirname($derivative_uri);
               $file_system->prepareDirectory(
                 $directory,
@@ -66,7 +77,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
           }
         }
 
-        if ($realpath && file_exists($realpath)) {
+        if ($realpath && file_exists($realpath) && AlbumFileDownloadController::isUnderSchemeRoot($realpath, $scheme)) {
           /** @var \Drupal\Core\File\FileMimeTypeGuesser $mime_guesser */
           $mime_guesser = \Drupal::service('file.mime_type.guesser');
           $headers = [

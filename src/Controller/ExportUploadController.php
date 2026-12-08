@@ -20,7 +20,8 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
  *   server appends them to temporary://album-import-chunks/<token>/<name>.
  *   An interrupted upload resumes by asking which chunk is next.
  * - Once all chunks are received, the file is validated (.zip / .zip.partN)
- *   and moved to temporary://album-import/ for prepareImport().
+ *   and moved to the staging dir (private://album-import/ by default) for
+ *   the assembleImportPackage() batch operation.
  */
 class ExportUploadController extends ControllerBase {
 

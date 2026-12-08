@@ -37,8 +37,6 @@ class MediaUnifiedField extends FieldPluginBase {
   public function buildOptionsForm(&$form, FormStateInterface $form_state) {
     parent::buildOptionsForm($form, $form_state);
 
-    $media_fields = $this->getMediaFieldsFromEntity();
-
     $form['media_fields'] = [
       '#type' => 'checkboxes',
       '#title' => $this->t('Champs media à utiliser (ordre de priorité)'),
@@ -77,52 +75,6 @@ class MediaUnifiedField extends FieldPluginBase {
     }
 
     return [];
-  }
-
-  /**
-   * Récupère les champs media déjà présents dans la vue.
-   */
-  protected function getMediaFieldsFromView() {
-    $options = [];
-
-    foreach ($this->view->field as $field_id => $field) {
-      if (
-        isset($field->definition['entity_type']) &&
-        $field->definition['entity_type'] === 'media'
-      ) {
-        $options[$field_id] = $field->definition['title'] ?? $field_id;
-      }
-    }
-
-    return $options;
-  }
-
-  /**
-   *
-   */
-  protected function getMediaFieldsFromEntity() {
-    $options = [];
-
-    /** @var \Drupal\Core\Entity\EntityFieldManager $field_manager */
-    $field_manager = \Drupal::service('entity_field.manager');
-
-    $bundles = \Drupal::service('entity_type.bundle.info')->getBundleInfo('media');
-
-    foreach (array_keys($bundles) as $bundle) {
-      $fields = $field_manager->getFieldDefinitions('media', $bundle);
-
-      foreach ($fields as $field_name => $definition) {
-        if (
-        $definition->getType() === 'image' ||
-        $definition->getType() === 'file' ||
-        $definition->getType() === 'media'
-        ) {
-          $options[$field_name] = $definition->getLabel() . " ($bundle)";
-        }
-      }
-    }
-
-    return $options;
   }
 
   /**

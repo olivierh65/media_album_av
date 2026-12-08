@@ -5,6 +5,7 @@ namespace Drupal\media_album_av\Service;
 use Drupal\Component\Utility\Crypt;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\KeyValueStore\KeyValueExpirableFactoryInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\PrivateKey;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Site\Settings;
@@ -57,12 +58,20 @@ class SecureTokenService {
   private KeyValueExpirableFactoryInterface $keyValueExpirableFactory;
 
   /**
+   * Lock backend guarding the nonce has()+setWithExpire() pair (v2-2).
+   *
+   * @var \Drupal\Core\Lock\LockBackendInterface
+   */
+  private LockBackendInterface $lock;
+
+  /**
    * Constructs a SecureTokenService object.
    */
-  public function __construct(PrivateKey $private_key, ConfigFactoryInterface $config_factory, KeyValueExpirableFactoryInterface $key_value_expirable_factory) {
+  public function __construct(PrivateKey $private_key, ConfigFactoryInterface $config_factory, KeyValueExpirableFactoryInterface $key_value_expirable_factory, LockBackendInterface $lock) {
     $this->privateKey = $private_key;
     $this->configFactory = $config_factory;
     $this->keyValueExpirableFactory = $key_value_expirable_factory;
+    $this->lock = $lock;
   }
 
   /**
@@ -205,6 +214,12 @@ class SecureTokenService {
   /**
    * Claims a nonce as used (single-use replay protection).
    *
+   * v2-2 : has() + setWithExpire() n'est pas atomique. Un verrou par nonce
+   * sérialise la paire pour deux requêtes concurrentes (sub-ms) qui
+   * présenteraient le même token : la seconde voit le nonce déjà posé et est
+   * rejetée. En cas de contention (verrou non acquis), on refuse (fail closed)
+   * plutôt que de risquer un replay.
+   *
    * @param string $render_id
    *   Render ID scoping the nonce.
    * @param string $nonce
@@ -216,11 +231,20 @@ class SecureTokenService {
   private function claimNonce(string $render_id, string $nonce): bool {
     $store = $this->keyValueExpirableFactory->get('media_album_av.secure_token_nonce');
     $key = $render_id . ':' . $nonce;
-    if ($store->has($key)) {
+    $lock_id = 'media_album_av_nonce:' . hash('sha256', $key);
+    if (!$this->lock->acquire($lock_id, 2.0)) {
       return FALSE;
     }
-    $store->setWithExpire($key, time(), $this->getTokenTtl());
-    return TRUE;
+    try {
+      if ($store->has($key)) {
+        return FALSE;
+      }
+      $store->setWithExpire($key, time(), $this->getTokenTtl());
+      return TRUE;
+    }
+    finally {
+      $this->lock->release($lock_id);
+    }
   }
 
   /**

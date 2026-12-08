@@ -168,7 +168,11 @@
 
           return fetch(file.url, { credentials: 'same-origin', headers: headers }).then(function (resp) {
             if (!resp.ok && resp.status !== 206) {
-              throw new Error('HTTP ' + resp.status);
+              // N19 : conserver le statut HTTP pour distinguer un refus
+              // (403 accès) d'une coupure réseau dans le message d'erreur.
+              var httpErr = new Error('HTTP ' + resp.status);
+              httpErr.status = resp.status;
+              throw httpErr;
             }
             var total = file.size || parseInt(resp.headers.get('X-Archive-Size') || '0', 10) || 0;
             var reader = resp.body.getReader();
@@ -242,14 +246,24 @@
               if (resp.ok) {
                 return resp.json();
               }
+              if (resp.status === 403) {
+                // N19 : le nettoyage des liens a été refusé (CSRF expiré) ;
+                // non bloquant pour le téléchargement déjà terminé.
+                console.warn('[media_album_av] export-done rejected (HTTP 403).');
+              }
             });
             renderTotal();
           }).catch(function (err) {
             // Keep already-received bytes: next attempt resumes via Range.
-            setStatus(row, Drupal.t('Interrupted (@loaded received, will resume): @error', {
-              '@loaded': fmtBytes(receivedPerFile[idx]),
-              '@error': err.message
-            }), 'is-error');
+            if (err && err.status === 403) {
+              setStatus(row, Drupal.t('Access denied (HTTP 403). Reload the page; if it persists, re-export the album.'), 'is-error');
+            }
+            else {
+              setStatus(row, Drupal.t('Interrupted (@loaded received, will resume): @error', {
+                '@loaded': fmtBytes(receivedPerFile[idx]),
+                '@error': err.message
+              }), 'is-error');
+            }
             throw err;
           });
         });

@@ -436,6 +436,8 @@ class MediaAlbumAvExportImportForm extends FormBase {
         $size = ($real && is_file($real)) ? (int) @filesize($real) : 0;
         $downloads[] = [
           'relative' => $relative,
+          // SEC-9 : nid de l'album exporté, re-vérifié au téléchargement.
+          'nid' => (int) ($results['nid'] ?? 0),
           'label' => basename($archive_uri),
           'basename' => preg_replace('/\.part\d+$/', '', basename($archive_uri)),
           'size' => format_size($size),

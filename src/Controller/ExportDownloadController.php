@@ -178,7 +178,13 @@ class ExportDownloadController extends ControllerBase {
   }
 
   /**
-   * Ensures the requested file belongs to the current user's export list.
+   * Ensures the requested file belongs to the current user's export list and
+   * that the exported album is still viewable by that user.
+   *
+   * SEC-8 : le tempstore.private est scopé par utilisateur et le uid est
+   * obligatoire. SEC-9 : en plus de la propriété tempstore, on re-vérifie
+   * l'accès au nœud de façon indépendante (defense in depth) — une entrée
+   * sans nid est rejetée (fail-closed).
    *
    * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
    */
@@ -187,13 +193,18 @@ class ExportDownloadController extends ControllerBase {
     $downloads = \Drupal::service('tempstore.private')->get('media_album_av')->get('export_downloads') ?? [];
     $uid = (int) \Drupal::currentUser()->id();
     foreach ($downloads as $download) {
-      // Le tempstore.private est déjà scopé par utilisateur : la présence de
-      // l'entrée prouve la propriété. N14 : le uid est obligatoire (écrit
-      // par tous les nouveaux exports) — les entrées legacy sans uid sont
-      // rejetées au lieu d'être acceptées sur le seul chemin relatif.
-      if (($download['relative'] ?? NULL) === $relative
-        && array_key_exists('uid', $download)
-        && (int) $download['uid'] === $uid) {
+      if (($download['relative'] ?? NULL) !== $relative
+        || !array_key_exists('uid', $download)
+        || (int) $download['uid'] !== $uid) {
+        continue;
+      }
+      // SEC-9 : re-check indépendant de l'accès au nœud exporté.
+      $nid = (int) ($download['nid'] ?? 0);
+      if ($nid <= 0) {
+        continue;
+      }
+      $album = \Drupal::entityTypeManager()->getStorage('node')->load($nid);
+      if ($album && $album->access('view')) {
         return;
       }
     }

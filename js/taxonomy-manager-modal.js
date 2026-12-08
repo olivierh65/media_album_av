@@ -14,23 +14,39 @@
    */
   var csrfTokenCache = null;
 
+  var csrfTokenPromise = null;
+
   function avCsrfToken() {
     if (csrfTokenCache) {
-      return csrfTokenCache;
+      return Promise.resolve(csrfTokenCache);
     }
     var direct = (drupalSettings.mediaAlbumAvSecurity && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
     if (direct) {
       csrfTokenCache = direct;
-      return direct;
+      return Promise.resolve(direct);
     }
-    // Pré-chargement async (les appels AJAX liront le cache une fois rempli).
-    if (typeof fetch !== 'undefined') {
-      fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
+    if (!csrfTokenPromise) {
+      csrfTokenPromise = fetch(Drupal.url('session/token'), { credentials: 'same-origin' })
         .then(function (resp) { return resp.ok ? resp.text() : ''; })
-        .then(function (token) { if (token) { csrfTokenCache = token; } })
-        .catch(function () {});
+        .then(function (token) {
+          if (token) { csrfTokenCache = token; }
+          return csrfTokenCache || '';
+        })
+        .catch(function () { return ''; });
     }
-    return '';
+    return csrfTokenPromise;
+  }
+
+  /**
+   * N13 : envoie une requete AJAX une fois le token CSRF resolu (Promise).
+   * Evite un header X-CSRF-Token vide sur une page cache-cold.
+   */
+  function avAjax(settings) {
+    avCsrfToken().then(function (token) {
+      settings.headers = settings.headers || {};
+      settings.headers['X-CSRF-Token'] = token;
+      $.ajax(settings);
+    });
   }
 
   /**
@@ -141,11 +157,10 @@
           const newParentId = data.parent === '#' ? 0 : treeContainer.jstree().get_node(data.parent).data.term_id;
 
           // AJAX call to update parent
-          $.ajax({
+          avAjax({
             url: '/admin/media_album_av_common/directory/move-term',
             type: 'POST',
             contentType: 'application/json',
-            headers: { 'X-CSRF-Token': avCsrfToken() },
             data: JSON.stringify({
               term_id: nodeId,
               parent_id: newParentId,
@@ -236,12 +251,11 @@
 
       addBtn.prop('disabled', true).text(Drupal.t('Adding...'));
 
-      $.ajax({
+      avAjax({
         url: addTermUrl,
         type: 'POST',
         data: JSON.stringify(data),
         contentType: 'application/json',
-        headers: { 'X-CSRF-Token': avCsrfToken() },
         success: function (response) {
           addBtn.prop('disabled', false).text(Drupal.t('Add Term'));
 
@@ -319,11 +333,10 @@
   function deleteTerm(termId, treeContainer) {
     const deleteUrl = '/admin/media_album_av_common/directory/delete-term';
 
-    $.ajax({
+    avAjax({
       url: deleteUrl,
       type: 'POST',
       contentType: 'application/json',
-      headers: { 'X-CSRF-Token': avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
       }),

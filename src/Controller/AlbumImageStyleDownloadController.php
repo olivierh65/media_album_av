@@ -3,7 +3,6 @@
 namespace Drupal\media_album_av\Controller;
 
 use Drupal\image\Controller\ImageStyleDownloadController;
-use Drupal\media_album_av\Controller\AlbumFileDownloadController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -20,6 +19,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
 
+  use DownloadSafetyTrait;
+
   /**
    * {@inheritdoc}
    */
@@ -34,7 +35,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
     }
 
     // Confine the file target (SEC-15) before building any URI.
-    if (!is_string($target) || !AlbumFileDownloadController::isSafeFileTarget($target)) {
+    if (!is_string($target) || !self::isSafeFileTarget($target)) {
       return parent::deliver($request, $scheme, $image_style, $required_derivative_scheme);
     }
 
@@ -59,7 +60,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
         if (!$realpath || !file_exists($realpath)) {
           try {
             $source_realpath = $file_system->realpath($source_uri);
-            if ($source_realpath && file_exists($source_realpath) && AlbumFileDownloadController::isUnderSchemeRoot($source_realpath, $scheme)) {
+            if ($source_realpath && file_exists($source_realpath) && self::isUnderSchemeRoot($source_realpath, $scheme)) {
               $directory = $file_system->dirname($derivative_uri);
               $file_system->prepareDirectory(
                 $directory,
@@ -77,7 +78,7 @@ class AlbumImageStyleDownloadController extends ImageStyleDownloadController {
           }
         }
 
-        if ($realpath && file_exists($realpath) && AlbumFileDownloadController::isUnderSchemeRoot($realpath, $scheme)) {
+        if ($realpath && file_exists($realpath) && self::isUnderSchemeRoot($realpath, $scheme)) {
           /** @var \Drupal\Core\File\FileMimeTypeGuesser $mime_guesser */
           $mime_guesser = \Drupal::service('file.mime_type.guesser');
           $headers = [

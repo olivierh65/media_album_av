@@ -5,10 +5,11 @@ namespace Drupal\media_album_av\Plugin\QueueWorker;
 use Drupal\Core\Queue\QueueWorkerBase;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Queue\QueueFactory;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\StringTranslation\TranslationInterface;
+use Drupal\Component\Datetime\TimeInterface;
 use Drupal\file\FileUsage\FileUsageInterface;
-use Drupal\node\Entity\Node;
 use Drupal\media\Entity\Media;
 use Drupal\file\Entity\File;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -49,6 +50,20 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
   protected $fileUsage;
 
   /**
+   * The queue factory (dead-letter + requeue).
+   *
+   * @var \Drupal\Core\Queue\QueueFactory
+   */
+  protected $queueFactory;
+
+  /**
+   * The time service.
+   *
+   * @var \Drupal\Component\Datetime\TimeInterface
+   */
+  protected $time;
+
+  /**
    * Constructs a AlbumDeletionWorker object.
    *
    * @param array $configuration
@@ -65,13 +80,19 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
    *   The string translation service.
    * @param \Drupal\file\FileUsage\FileUsageInterface $file_usage
    *   The file usage service.
+   * @param \Drupal\Core\Queue\QueueFactory $queue_factory
+   *   The queue factory.
+   * @param \Drupal\Component\Datetime\TimeInterface $time
+   *   The time service.
    */
-  public function __construct(array $configuration, $plugin_id, array $plugin_definition, EntityTypeManagerInterface $entity_type_manager, LoggerChannelFactoryInterface $logger_factory, TranslationInterface $string_translation, FileUsageInterface $file_usage) {
+  public function __construct(array $configuration, $plugin_id, array $plugin_definition, EntityTypeManagerInterface $entity_type_manager, LoggerChannelFactoryInterface $logger_factory, TranslationInterface $string_translation, FileUsageInterface $file_usage, QueueFactory $queue_factory, TimeInterface $time) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
     $this->entityTypeManager = $entity_type_manager;
     $this->loggerFactory = $logger_factory;
     $this->stringTranslation = $string_translation;
     $this->fileUsage = $file_usage;
+    $this->queueFactory = $queue_factory;
+    $this->time = $time;
   }
 
   /**
@@ -85,7 +106,9 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
       $container->get('entity_type.manager'),
       $container->get('logger.factory'),
       $container->get('string_translation'),
-      $container->get('file.usage')
+      $container->get('file.usage'),
+      $container->get('queue'),
+      $container->get('datetime.time')
     );
   }
 
@@ -102,7 +125,7 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
       return;
     }
 
-    $album = Node::load($nid);
+    $album = $this->entityTypeManager->getStorage('node')->load($nid);
     if (!$album) {
       $this->loggerFactory->get('media_album_av')->warning('Album @nid not found, skipping deletion.', ['@nid' => $nid]);
       return;
@@ -202,18 +225,22 @@ class AlbumDeletionWorker extends QueueWorkerBase implements ContainerFactoryPlu
       ]);
       // BUG-15/N11 : borner les tentatives pour éviter une boucle infinie.
       // Le compteur voyage dans $data (pas en State) : requeue explicite
-      // avec attempts+1, drop après 3 tentatives (dead-letter).
+      // avec attempts+1. v2-9 : après 3 tentatives, l'item est déplacé vers
+      // une queue dead-letter dédiée (suivi opérateur) au lieu d'être droppé.
       $attempts = (int) ($data['attempts'] ?? 0) + 1;
+      $data['attempts'] = $attempts;
       if ($attempts >= 3) {
-        $this->loggerFactory->get('media_album_av')->error('Album deletion dropped after @attempts attempts for @title (NID @nid).', [
+        $data['failed_at'] = $this->time->getRequestTime();
+        $data['error'] = $e->getMessage();
+        $this->queueFactory->get('media_album_av_album_deletion_failed')->createItem($data);
+        $this->loggerFactory->get('media_album_av')->error('Album deletion moved to dead-letter after @attempts attempts for @title (NID @nid).', [
           '@attempts' => $attempts,
           '@title' => $album_title,
           '@nid' => $album_nid,
         ]);
         return;
       }
-      $data['attempts'] = $attempts;
-      \Drupal::queue('media_album_av_album_deletion')->createItem($data);
+      $this->queueFactory->get('media_album_av_album_deletion')->createItem($data);
     }
   }
 

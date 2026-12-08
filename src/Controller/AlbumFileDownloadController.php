@@ -20,6 +20,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AlbumFileDownloadController extends FileDownloadController {
 
+  use DownloadSafetyTrait;
+
   /**
    * Downloads a private file with HMAC validation.
    */
@@ -71,52 +73,6 @@ class AlbumFileDownloadController extends FileDownloadController {
 
     // Fallback: Let core handle it (hooks will apply).
     return parent::download($request, $scheme);
-  }
-
-  /**
-   * Checks that a ?file= target cannot escape its scheme directory.
-   *
-   * @param string $target
-   *   Raw ?file= value.
-   *
-   * @return bool
-   *   TRUE if the target is a plain relative path without traversal.
-   */
-  public static function isSafeFileTarget(string $target): bool {
-    if ($target === '' || $target[0] === '/' || $target[0] === '\\') {
-      return FALSE;
-    }
-    // No stream wrapper injection (scheme://) and no null bytes.
-    if (str_contains($target, '://') || str_contains($target, "\0")) {
-      return FALSE;
-    }
-    // No traversal segments and no Windows drive letters.
-    foreach (explode('/', str_replace('\\', '/', $target)) as $segment) {
-      if ($segment === '..' || ($segment !== '' && preg_match('/^[A-Za-z]:$/', $segment))) {
-        return FALSE;
-      }
-    }
-    return TRUE;
-  }
-
-  /**
-   * Checks that a resolved realpath stays under the scheme root.
-   *
-   * @param string $realpath
-   *   Resolved absolute path.
-   * @param string $scheme
-   *   Stream wrapper scheme.
-   *
-   * @return bool
-   *   TRUE if confined, FALSE otherwise (or if the root is unknown).
-   */
-  public static function isUnderSchemeRoot(string $realpath, string $scheme): bool {
-    $root = \Drupal::service('file_system')->realpath($scheme . '://');
-    if (!$root) {
-      return FALSE;
-    }
-    $root = rtrim($root, '/\\') . DIRECTORY_SEPARATOR;
-    return str_starts_with($realpath, $root);
   }
 
 }

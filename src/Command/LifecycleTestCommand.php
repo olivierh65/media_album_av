@@ -22,6 +22,15 @@ use Drush\Commands\DrushCommands;
 class LifecycleTestCommand extends DrushCommands {
 
   /**
+   * Dedicated test-only queue (v2-3).
+   *
+   * Using the real media_album_av_album_deletion queue would drain real
+   * pending deletions on a shared environment. Cron has no worker for this
+   * test queue name, so it is isolated.
+   */
+  const TEST_QUEUE = 'media_album_av_album_deletion_lifecycle_test';
+
+  /**
    * Plays the full album lifecycle and reports each step.
    *
    * @command media_album_av:lifecycle-test
@@ -30,13 +39,22 @@ class LifecycleTestCommand extends DrushCommands {
    *   Runs dashboard → create → export → import → delete → queue checks.
    */
   public function lifecycleTest(): void {
-    $this->stepDashboard();
-    $album = $this->stepCreateAlbum();
-    $archive_uri = $this->stepExportAlbum($album);
-    $imported_nid = $this->stepImportAlbum($archive_uri);
-    $this->stepDeleteAlbum($imported_nid);
-    $this->stepRunDeletionQueue($imported_nid);
-    $this->cleanup($album);
+    // v2-7 : cleanup in finally so a failure in any step never leaves test
+    // albums, medias, archives or history rows behind.
+    $album = NULL;
+    try {
+      $this->stepDashboard();
+      $album = $this->stepCreateAlbum();
+      $archive_uri = $this->stepExportAlbum($album);
+      $imported_nid = $this->stepImportAlbum($archive_uri);
+      $this->stepDeleteAlbum($imported_nid);
+      $this->stepRunDeletionQueue($imported_nid);
+    }
+    finally {
+      if ($album !== NULL) {
+        $this->cleanup($album);
+      }
+    }
     $this->logger()->notice('Lifecycle test complete: all 6 steps OK.');
   }
 
@@ -135,7 +153,8 @@ class LifecycleTestCommand extends DrushCommands {
     if ($data === FALSE) {
       throw new \RuntimeException('Step 2 KO: cannot read core image fixture.');
     }
-    $file = \Drupal::service('file.repository')->writeData($data, 'public://lifecycle-test-' . md5($name) . '.png', FileSystemInterface::EXISTS_REPLACE);
+    // v2-8 : fixture en temporary:// (jamais exposée par le serveur web).
+    $file = \Drupal::service('file.repository')->writeData($data, 'temporary://lifecycle-test-' . md5($name) . '.png', FileSystemInterface::EXISTS_REPLACE);
     $media = Media::create([
       'bundle' => 'image',
       'name' => $name,
@@ -242,14 +261,15 @@ class LifecycleTestCommand extends DrushCommands {
   }
 
   /**
-   * Step 5: queue the imported album for deletion (same as DeleteAlbumForm).
+   * Step 5: queue the imported album for deletion (same payload as
+   * DeleteAlbumForm) on the dedicated test queue (v2-3).
    */
   protected function stepDeleteAlbum(int $nid): void {
     $album = Node::load($nid);
     if (!$album) {
       throw new \RuntimeException('Step 5 KO: imported album not found.');
     }
-    \Drupal::queue('media_album_av_album_deletion')->createItem([
+    \Drupal::queue(self::TEST_QUEUE)->createItem([
       'nid' => $nid,
       'delete_media' => TRUE,
       'delete_files' => TRUE,
@@ -259,18 +279,19 @@ class LifecycleTestCommand extends DrushCommands {
       $album->setUnpublished();
       $album->save();
     }
-    $this->logger()->notice('Step 5 OK: album @nid queued for deletion (unpublished).', ['@nid' => $nid]);
+    $this->logger()->notice('Step 5 OK: album @nid queued for deletion on test queue (unpublished).', ['@nid' => $nid]);
   }
 
   /**
-   * Step 6: run the deletion worker, verify album + medias are gone.
+   * Step 6: run the deletion worker on the test queue only (v2-3).
    */
   protected function stepRunDeletionQueue(int $nid): void {
-    $queue = \Drupal::queue('media_album_av_album_deletion');
+    $queue = \Drupal::queue(self::TEST_QUEUE);
     if ($queue->numberOfItems() === 0) {
       throw new \RuntimeException('Step 6 KO: deletion queue is empty.');
     }
     $worker = \Drupal::service('plugin.manager.queue_worker')->createInstance('media_album_av_album_deletion');
+    // Only this test queue is drained — real album deletions are untouched.
     while ($item = $queue->claimItem()) {
       $worker->processItem($item->data);
       $queue->deleteItem($item);
@@ -306,9 +327,24 @@ class LifecycleTestCommand extends DrushCommands {
         $media->delete();
       }
     }
-    $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => 'public://lifecycle-test-*.png']);
-    foreach ($files as $file) {
-      $file->delete();
+
+    // v2-4 : loadByProperties() ne gère pas les wildcards (la condition est
+    // un "="). Utiliser une entity query LIKE pour supprimer réellement les
+    // fichiers de test (temporary:// depuis v2-8, public:// runs antérieurs)
+    // ainsi que les miniatures générées sous private://albumav_thumbnails.
+    $file_storage = \Drupal::entityTypeManager()->getStorage('file');
+    foreach ([
+      'temporary://lifecycle-test-%.png',
+      'public://lifecycle-test-%.png',
+      'private://albumav_thumbnails/%lifecycle-test-%',
+    ] as $pattern) {
+      $fids = $file_storage->getQuery()
+        ->condition('uri', $pattern, 'LIKE')
+        ->accessCheck(FALSE)
+        ->execute();
+      foreach ($file_storage->loadMultiple($fids) as $file) {
+        $file->delete();
+      }
     }
 
     // Remove the staging dir, the archive (.zip) and any split parts.
@@ -327,7 +363,13 @@ class LifecycleTestCommand extends DrushCommands {
       ->condition('nid', $nid)
       ->execute();
 
-    $this->logger()->notice('Cleanup OK: original album, medias, package and export history removed.');
+    // Drain any leftover item from the dedicated test queue.
+    $queue = \Drupal::queue(self::TEST_QUEUE);
+    while ($item = $queue->claimItem()) {
+      $queue->deleteItem($item);
+    }
+
+    $this->logger()->notice('Cleanup OK: original album, medias, files, package, history and test queue removed.');
   }
 
 }

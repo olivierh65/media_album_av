@@ -290,9 +290,10 @@ class LifecycleTestCommand extends DrushCommands {
   }
 
   /**
-   * Removes the original test album + medias + files.
+   * Removes the original test album + medias + files + export artifacts.
    */
   protected function cleanup(Node $album): void {
+    $nid = (int) $album->id();
     $mids = [];
     if ($album->hasField('field_media_album_av_media')) {
       foreach ($album->get('field_media_album_av_media')->referencedEntities() as $media) {
@@ -309,8 +310,24 @@ class LifecycleTestCommand extends DrushCommands {
     foreach ($files as $file) {
       $file->delete();
     }
-    \Drupal::service('file_system')->deleteRecursive('private://album-export/lifecycle-test-' . $album->id());
-    $this->logger()->notice('Cleanup OK: original album, medias and package removed.');
+
+    // Remove the staging dir, the archive (.zip) and any split parts.
+    $base = 'private://album-export/lifecycle-test-' . $nid;
+    $fs = \Drupal::service('file_system');
+    $fs->deleteRecursive($base);
+    $real_base = $fs->realpath($base);
+    if ($real_base) {
+      foreach (glob($real_base . '.zip*') ?: [] as $archive) {
+        $fs->delete($archive);
+      }
+    }
+
+    // Remove the test-only rows from the export history table.
+    \Drupal::database()->delete('media_album_av_export_history')
+      ->condition('nid', $nid)
+      ->execute();
+
+    $this->logger()->notice('Cleanup OK: original album, medias, package and export history removed.');
   }
 
 }

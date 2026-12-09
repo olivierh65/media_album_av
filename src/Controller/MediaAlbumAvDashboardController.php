@@ -45,6 +45,10 @@ class MediaAlbumAvDashboardController extends ControllerBase {
   public function overview(): array {
     $stats = $this->getAlbumStatistics();
 
+    // Rapport du dernier batch terminé (régénération de dérivés,
+    // migration de stockage) : consommé une seule fois, puis effacé.
+    $batch_report = $this->consumeBatchReport();
+
     // Render the album table.
     $album_table_render = [
       '#theme' => 'media_album_av_dashboard_table',
@@ -59,16 +63,47 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     $build = [
       '#theme' => 'media_album_av_dashboard',
       '#stats' => $stats,
+      '#batch_report' => $batch_report,
       '#actions' => $this->getActionLinks(),
       '#album_table' => $album_table,
       '#cache' => ['tags' => ['node_list:media_album_av']],
     ];
+    if ($batch_report !== NULL) {
+      // Le rapport est propre à cet utilisateur et consommé une fois :
+      // ne jamais servir cette page depuis un cache.
+      $build['#cache']['max-age'] = 0;
+    }
 
     // Add CSS/JS libraries.
     $build['#attached']['library'][] = 'media_album_av/dashboard';
 
     return $build;
 }
+
+  /**
+   * Récupère (et efface) le rapport du dernier batch terminé.
+   *
+   * Déposé en tempstore privé par les callbacks de fin de batch
+   * (régénération des dérivés, migration de stockage) qui redirigent
+   * ensuite vers ce dashboard.
+   *
+   * @return array|null
+   *   Le rapport, ou NULL si aucun batch ne vient de se terminer.
+   */
+  protected function consumeBatchReport(): ?array {
+    try {
+      $tempstore = \Drupal::service('tempstore.private')->get('media_album_av');
+      $report = $tempstore->get('dashboard_batch_report');
+      if (is_array($report)) {
+        $tempstore->delete('dashboard_batch_report');
+        return $report;
+      }
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Could not read batch report for dashboard: @error', ['@error' => $e->getMessage()]);
+    }
+    return NULL;
+  }
 
   /**
    * Get album statistics.

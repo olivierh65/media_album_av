@@ -15,6 +15,7 @@ namespace Drupal\media_album_av\Form;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
   use Drupal\Core\Url;
   use Symfony\Component\DependencyInjection\ContainerInterface;
+  use Symfony\Component\HttpFoundation\RedirectResponse;
 
 /**
  * Form to regenerate image style derivatives for album media.
@@ -88,21 +89,6 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
     $form['#attached']['library'][] = 'core/drupal.ajax';
-
-    // Remember where the batch was launched from (dashboard in most cases)
-    // so batchFinished() can redirect back there.
-    // BUG-18 : n'accepter qu'un chemin interne (rejette //evil.com et les
-    // URLs absolues), via Url::fromUserInput().
-    $destination = \Drupal::request()->query->get('destination');
-    if (is_string($destination) && $this->isSafeReturnPath($destination)) {
-      $form_state->set('media_album_av_return_destination', $destination);
-    }
-    elseif ($form_state->get('media_album_av_return_destination') === NULL) {
-      $referer = \Drupal::request()->headers->get('referer');
-      if (is_string($referer) && $this->isSafeReturnPath($referer)) {
-        $form_state->set('media_album_av_return_destination', $referer);
-      }
-    }
 
     // Check for album filter from query parameter.
     $album_id = \Drupal::request()->query->get('album');
@@ -202,15 +188,6 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
     else {
       $tempstore->delete('regenerate_album_filter');
-    }
-
-    // Store the return destination for batchFinished().
-    $return_destination = $form_state->get('media_album_av_return_destination');
-    if (is_string($return_destination) && $return_destination !== '') {
-      $tempstore->set('regenerate_return_destination', $return_destination);
-    }
-    else {
-      $tempstore->delete('regenerate_return_destination');
     }
 
     $batch = (new BatchBuilder())
@@ -343,6 +320,12 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       // Transmet la liste aux opérations suivantes via results.
       $context['results']['media_files'] = array_values($context['sandbox']['media_files']);
       $context['results']['video_files'] = array_values($context['sandbox']['video_files']);
+      // Rapport agrégé, affiché sur le dashboard par batchFinished().
+      $context['results']['regenerate_report']['collection'] = [
+        'albums' => (int) $context['sandbox']['max'],
+        'photos' => count($media_files),
+        'videos' => count($video_files),
+      ];
       \Drupal::messenger()->addStatus($this->t('Collection complete: @photo photos, @video videos from @total albums.', [
         '@photo' => count($media_files),
         '@video' => count($video_files),
@@ -443,6 +426,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     if ($context['sandbox']['progress'] >= $total) {
       $context['finished'] = 1;
+      // Rapport agrégé, affiché sur le dashboard par batchFinished().
+      $context['results']['regenerate_report']['styles'][$style_id] = [
+        'processed' => (int) $context['sandbox']['processed'],
+        'generated' => (int) $context['sandbox']['generated'],
+        'errors' => (int) $context['sandbox']['errors'],
+        'failed_files' => array_values($context['sandbox']['failed_files'] ?? []),
+      ];
       $message = $this->t('Style @style: processed @processed, generated @generated, errors @errors', [
         '@style' => $style_id,
         '@processed' => $context['sandbox']['processed'],
@@ -534,6 +524,12 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     if ($context['sandbox']['progress'] >= $total) {
       $context['finished'] = 1;
+      // Rapport agrégé, affiché sur le dashboard par batchFinished().
+      $context['results']['regenerate_report']['video_thumbnails'] = [
+        'processed' => (int) $context['sandbox']['processed'],
+        'generated' => (int) $context['sandbox']['generated'],
+        'errors' => (int) $context['sandbox']['errors'],
+      ];
       \Drupal::messenger()->addStatus($this->t('Video thumbnails: processed @processed, generated @generated, errors @errors', [
         '@processed' => $context['sandbox']['processed'],
         '@generated' => $context['sandbox']['generated'],
@@ -547,8 +543,15 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
   /**
    * Batch finished callback.
+   *
+   * Stocke le rapport d'exécution en tempstore (consommé puis effacé
+   * par la page dashboard) et retourne une redirection vers le
+   * dashboard. Le RedirectResponse doit être RETOURNÉ au core
+   * (_batch_finished() l'utilise) : l'envoyer via send() ici est sans
+   * effet sous batch AJAX et faisait retomber sur la page du
+   * formulaire, d'où le détour par le menu pour revenir au dashboard.
    */
-  public function batchFinished(bool $success, array $results, array $operations): void {
+  public function batchFinished(bool $success, array $results, array $operations, ?string $elapsed = NULL): RedirectResponse {
     if ($success) {
       \Drupal::messenger()->addStatus($this->t('Derivative regeneration completed successfully.'));
     }
@@ -556,42 +559,71 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       \Drupal::messenger()->addError($this->t('Derivative regeneration failed.'));
     }
 
-    // Redirect back to the page the batch was launched from (dashboard in
-    // most cases). Only internal paths are allowed.
     try {
-      $destination = \Drupal::service('tempstore.private')->get('media_album_av')->get('regenerate_return_destination');
-      \Drupal::service('tempstore.private')->get('media_album_av')->delete('regenerate_return_destination');
-      if (is_string($destination) && $this->isSafeReturnPath($destination)) {
-        $response = new \Symfony\Component\HttpFoundation\RedirectResponse($destination);
-        $response->send();
-      }
+      \Drupal::service('tempstore.private')->get('media_album_av')->set(
+        'dashboard_batch_report',
+        $this->buildRegenerateReport($success, $results, $elapsed)
+      );
     }
     catch (\Throwable $e) {
-      // Stay on the default batch redirect when the destination is invalid.
+      \Drupal::logger('media_album_av')->warning('Could not store batch report for dashboard: @error', ['@error' => $e->getMessage()]);
     }
+
+    return new RedirectResponse(Url::fromRoute('media_album_av.dashboard')->toString());
   }
 
   /**
-   * Checks that a return destination is a safe internal path.
+   * Construit le rapport d'exécution stocké pour la page dashboard.
    */
-  private function isSafeReturnPath(string $path): bool {
-    if ($path === '' || str_starts_with($path, '//')) {
-      return FALSE;
-    }
-    try {
-      // Relative internal path.
-      if (str_starts_with($path, '/')) {
-        return !Url::fromUserInput($path)->isExternal();
+  protected function buildRegenerateReport(bool $success, array $results, ?string $elapsed = NULL): array {
+    $raw = $results['regenerate_report'] ?? [];
+    $totals = ['processed' => 0, 'generated' => 0, 'errors' => 0];
+    $styles = [];
+    foreach (($raw['styles'] ?? []) as $style_id => $style_stats) {
+      try {
+        $style = ImageStyle::load($style_id);
+        $label = $style ? $style->label() : (string) $style_id;
       }
-      // Absolute URL: accept it only when it targets the current host.
-      $host = parse_url($path, PHP_URL_HOST);
-      if (!$host || strcasecmp($host, \Drupal::request()->getHost()) !== 0) {
-        return FALSE;
+      catch (\Throwable $e) {
+        $label = (string) $style_id;
       }
-      return TRUE;
+      $styles[$style_id] = [
+        'label' => $label,
+        'processed' => (int) ($style_stats['processed'] ?? 0),
+        'generated' => (int) ($style_stats['generated'] ?? 0),
+        'errors' => (int) ($style_stats['errors'] ?? 0),
+        'failed_files' => array_values(array_filter((array) ($style_stats['failed_files'] ?? []), 'is_string')),
+      ];
+      foreach ($totals as $key => $value) {
+        $totals[$key] += $styles[$style_id][$key];
+      }
     }
-    catch (\Throwable $e) {
-      return FALSE;
+
+    $video = $raw['video_thumbnails'] ?? [];
+    $video_thumbnails = [
+      'processed' => (int) ($video['processed'] ?? 0),
+      'generated' => (int) ($video['generated'] ?? 0),
+      'errors' => (int) ($video['errors'] ?? 0),
+    ];
+    foreach ($totals as $key => $value) {
+      $totals[$key] += $video_thumbnails[$key];
     }
+
+    $collection = $raw['collection'] ?? [];
+
+    return [
+      'type' => 'regenerate_derivatives',
+      'success' => $success,
+      'created' => time(),
+      'elapsed' => $elapsed,
+      'collection' => [
+        'albums' => (int) ($collection['albums'] ?? 0),
+        'photos' => (int) ($collection['photos'] ?? 0),
+        'videos' => (int) ($collection['videos'] ?? 0),
+      ],
+      'styles' => $styles,
+      'video_thumbnails' => $video_thumbnails,
+      'totals' => $totals,
+    ];
   }
 }

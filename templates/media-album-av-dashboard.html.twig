@@ -19,6 +19,8 @@
  *   - url: Canonical URL
  * - actions: Array of action links with url, title, description, icon
  * - actions_by_row: Actions grouped by row (3 per row)
+ * - batch_report: Optional last batch report (regenerate_derivatives
+ *   or migrate_storage), consumed once by the controller
  */
 #}
 <div class="media-album-av-dashboard">
@@ -40,6 +42,91 @@
       <div class="stat-label">{{ 'Avg media/album'|t }}</div>
     </div>
   </div>
+
+  {% if batch_report is defined and batch_report %}
+    <div class="dashboard-batch-report">
+      <h2>
+        {% if batch_report.type == 'migrate_storage' %}
+          {{ 'Storage migration report'|t }}
+        {% else %}
+          {{ 'Derivative regeneration report'|t }}
+        {% endif %}
+      </h2>
+      <p class="batch-report-status">
+        {% if batch_report.success %}
+          {{ 'Completed successfully'|t }}
+        {% else %}
+          {{ 'Failed'|t }}
+        {% endif %}
+        — {{ batch_report.created|date('d/m/Y H:i') }}
+        {% if batch_report.elapsed %}
+          ({{ 'Duration'|t }}: {{ batch_report.elapsed }})
+        {% endif %}
+      </p>
+
+      {% if batch_report.type == 'migrate_storage' %}
+        <ul class="batch-report-stats">
+          <li>{{ 'Media migrated'|t }}: {{ batch_report.stats.medias }}</li>
+          <li>{{ 'Files moved'|t }}: {{ batch_report.stats.files_moved }}</li>
+          <li>{{ 'Thumbnails moved'|t }}: {{ batch_report.stats.thumbnails_moved }}</li>
+          <li>{{ 'Derivatives generated'|t }}: {{ batch_report.stats.derivatives_generated }}</li>
+          <li>{{ 'Errors'|t }}: {{ batch_report.stats.errors }}</li>
+        </ul>
+      {% else %}
+        {% if batch_report.collection is defined %}
+          <p>
+            {{ 'Collected'|t }}: {{ batch_report.collection.photos }} {{ 'photos'|t }}, {{ batch_report.collection.videos }} {{ 'videos'|t }}
+            {{ 'from'|t }} {{ batch_report.collection.albums }} {{ 'album(s)'|t }}.
+          </p>
+        {% endif %}
+        {% if batch_report.totals is defined %}
+          <p>
+            <strong>{{ 'Total'|t }}:</strong>
+            {{ batch_report.totals.processed }} {{ 'processed'|t }},
+            {{ batch_report.totals.generated }} {{ 'generated'|t }},
+            {{ batch_report.totals.errors }} {{ 'errors'|t }}.
+          </p>
+        {% endif %}
+        {% if batch_report.styles is defined and batch_report.styles %}
+          <table class="batch-report-table">
+            <thead>
+              <tr>
+                <th>{{ 'Image style'|t }}</th>
+                <th>{{ 'Processed'|t }}</th>
+                <th>{{ 'Generated'|t }}</th>
+                <th>{{ 'Errors'|t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for style in batch_report.styles %}
+                <tr>
+                  <td>{{ style.label }}</td>
+                  <td>{{ style.processed }}</td>
+                  <td>{{ style.generated }}</td>
+                  <td>{{ style.errors }}</td>
+                </tr>
+                {% if style.failed_files %}
+                  <tr>
+                    <td colspan="4">
+                      <em>{{ 'Skipped files'|t }}:</em> {{ style.failed_files|join(', ') }}
+                    </td>
+                  </tr>
+                {% endif %}
+              {% endfor %}
+              {% if batch_report.video_thumbnails is defined %}
+                <tr>
+                  <td>{{ 'Video thumbnails'|t }}</td>
+                  <td>{{ batch_report.video_thumbnails.processed }}</td>
+                  <td>{{ batch_report.video_thumbnails.generated }}</td>
+                  <td>{{ batch_report.video_thumbnails.errors }}</td>
+                </tr>
+              {% endif %}
+            </tbody>
+          </table>
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
 
   <div class="dashboard-body">
     <div class="dashboard-main">

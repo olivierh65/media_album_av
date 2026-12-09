@@ -4,8 +4,10 @@ namespace Drupal\media_album_av\Form;
 
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Url;
 use Drupal\media_album_av\Service\MediaAlbumAvStorageMigration;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 
 /**
  * Form to migrate album media files to another storage scheme.
@@ -164,7 +166,7 @@ class MediaAlbumAvMigrateForm extends FormBase {
   /**
    * Batch finished callback.
    */
-  public static function finished(bool $success, array $results, array $operations): void {
+  public static function finished(bool $success, array $results, array $operations): RedirectResponse {
     $stats = $results['stats'] ?? [
       'medias' => 0,
       'files_moved' => 0,
@@ -188,6 +190,23 @@ class MediaAlbumAvMigrateForm extends FormBase {
     else {
       \Drupal::messenger()->addError(t('Migration did not complete. Check the logs.'));
     }
+
+    // Rapport repris par la page dashboard (consommé puis effacé là-bas).
+    try {
+      \Drupal::service('tempstore.private')->get('media_album_av')->set('dashboard_batch_report', [
+        'type' => 'migrate_storage',
+        'success' => $success,
+        'created' => \Drupal::time()->getRequestTime(),
+        'stats' => $stats,
+      ]);
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Could not store batch report for dashboard: @error', ['@error' => $e->getMessage()]);
+    }
+
+    // Retourné au core (_batch_finished() l'utilise) : atterrissage sur
+    // le dashboard, où le rapport ci-dessus est affiché.
+    return new RedirectResponse(Url::fromRoute('media_album_av.dashboard')->toString());
   }
 
   /**

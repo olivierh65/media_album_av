@@ -142,7 +142,10 @@ class MediaAlbumAvFileInspectorTest extends UnitTestCase {
       $this->assertSame(5, $status['size']);
     }
     finally {
-      unlink($path);
+      // Only remove the temp file we just created in the system temp dir.
+      if (str_starts_with($path, sys_get_temp_dir())) {
+        unlink($path);
+      }
     }
   }
 

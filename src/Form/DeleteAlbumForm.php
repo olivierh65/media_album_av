@@ -75,7 +75,7 @@ class DeleteAlbumForm extends FormBase {
   /**
    * {@inheritdoc}
    */
-  public function buildForm(array $form, FormStateInterface $form_state, Node $node = NULL) {
+  public function buildForm(array $form, FormStateInterface $form_state, ?Node $node = NULL) {
     $this->album = $node;
 
     if (!$this->album) {

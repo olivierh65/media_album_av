@@ -2054,6 +2054,13 @@ class MediaAlbumAvExportImport {
    * manifests sans media_link_access (anciens exports) sont ignorés :
    * les liens gardent alors les défauts (public, visible).
    *
+   * Les rôles/uids du manifest inconnus sur le site cible sont
+   * détectés et journalisés (warning) mais conservés tels quels :
+   * filtrer un rôle inconnu rendrait le lien public si c'était la
+   * seule restriction (fail-open), alors que le comportement actuel
+   * reste fail-closed (lien inaccessible tant que le rôle n'existe
+   * pas sur la cible).
+   *
    * @param array $mid_map
    *   Map ancien mid => nouveau mid.
    */
@@ -2072,6 +2079,8 @@ class MediaAlbumAvExportImport {
     if ($by_new_mid === []) {
       return;
     }
+
+    $this->logUnknownLinkAccess($by_new_mid, (int) $node->id());
 
     $field = $field_name ?: 'field_media_album_av_media';
     // Recharge le nœud : add/reorder ont pu sauver via leur propre copie.
@@ -2135,6 +2144,118 @@ class MediaAlbumAvExportImport {
     if ($changed) {
       $fresh->save();
     }
+  }
+
+  /**
+   * Liste les rôles/uids d'accès inconnus sur le site cible.
+   *
+   * @param array $by_new_mid
+   *   Map nouveau mid => valeurs media_link_access du manifest.
+   * @param array $existing_role_ids
+   *   Machine names des rôles présents sur la cible.
+   * @param array $existing_user_ids
+   *   Uids présents sur la cible.
+   *
+   * @return array{roles: array<string, int[]>, users: array<int, int[]>}
+   *   Rôles/uids inconnus, chacun associé aux nouveaux mids concernés.
+   */
+  protected function findUnknownLinkAccess(array $by_new_mid, array $existing_role_ids, array $existing_user_ids): array {
+    $known_roles = array_flip(array_map('strval', $existing_role_ids));
+    $known_users = array_flip(array_map('intval', $existing_user_ids));
+    $unknown = ['roles' => [], 'users' => []];
+
+    foreach ($by_new_mid as $mid => $values) {
+      if (!is_array($values)) {
+        continue;
+      }
+      foreach ($this->decodeLinkIdList($values['allowed_roles'] ?? NULL) as $role) {
+        if (!isset($known_roles[$role])) {
+          $unknown['roles'][$role][] = (int) $mid;
+        }
+      }
+      foreach ($this->decodeLinkIdList($values['allowed_users'] ?? NULL) as $uid) {
+        $uid = (int) $uid;
+        if ($uid > 0 && !isset($known_users[$uid])) {
+          $unknown['users'][$uid][] = (int) $mid;
+        }
+      }
+    }
+
+    return $unknown;
+  }
+
+  /**
+   * Journalise les rôles/uids d'accès inconnus sans les modifier.
+   *
+   * Les valeurs restent restaurées telles quelles par
+   * applyMediaLinkAccess() (fail-closed) : seul un warning est émis,
+   * regroupé par rôle/uid inconnu, pour que l'admin cible crée le
+   * rôle ou corrige les liens concernés.
+   *
+   * @param array $by_new_mid
+   *   Map nouveau mid => valeurs media_link_access du manifest.
+   */
+  protected function logUnknownLinkAccess(array $by_new_mid, int $nid): void {
+    try {
+      $existing_roles = array_keys($this->entityTypeManager
+        ->getStorage('user_role')
+        ->loadMultiple());
+
+      $candidate_uids = [];
+      foreach ($by_new_mid as $values) {
+        if (!is_array($values)) {
+          continue;
+        }
+        foreach ($this->decodeLinkIdList($values['allowed_users'] ?? NULL) as $uid) {
+          $uid = (int) $uid;
+          if ($uid > 0) {
+            $candidate_uids[] = $uid;
+          }
+        }
+      }
+      $existing_users = $candidate_uids === [] ? [] : array_keys($this->entityTypeManager
+        ->getStorage('user')
+        ->loadMultiple(array_values(array_unique($candidate_uids))));
+
+      $unknown = $this->findUnknownLinkAccess($by_new_mid, $existing_roles, $existing_users);
+    }
+    catch (\Throwable $e) {
+      $this->logger->warning('Could not verify imported link access roles/users for album @nid: @error.', [
+        '@nid' => $nid,
+        '@error' => $e->getMessage(),
+      ]);
+      return;
+    }
+
+    foreach ($unknown['roles'] as $role => $mids) {
+      $this->logger->warning('Import: unknown role @role referenced by @count album->media link(s) in album @nid (media @mids). Kept as-is (fail-closed): create the role on this site or fix the links.', [
+        '@role' => $role,
+        '@count' => count($mids),
+        '@nid' => $nid,
+        '@mids' => $this->formatMidList($mids),
+      ]);
+    }
+    foreach ($unknown['users'] as $uid => $mids) {
+      $this->logger->warning('Import: unknown user @uid referenced by @count album->media link(s) in album @nid (media @mids). Kept as-is: this uid matches no account on this site (it may also belong to a different account).', [
+        '@uid' => $uid,
+        '@count' => count($mids),
+        '@nid' => $nid,
+        '@mids' => $this->formatMidList($mids),
+      ]);
+    }
+  }
+
+  /**
+   * Formate une liste de mids pour un log (tronquée au-delà de 20).
+   *
+   * @param int[] $mids
+   */
+  protected function formatMidList(array $mids): string {
+    $shown = implode(', ', array_slice($mids, 0, 20));
+    if (count($mids) > 20) {
+      $shown .= ', …';
+    }
+    return $shown;
   }
 
   /**

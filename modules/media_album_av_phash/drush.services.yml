@@ -1,0 +1,10 @@
+services:
+  media_album_av_phash.drush.compute_command:
+    class: Drupal\media_album_av_phash\Command\PerceptualHashComputeCommand
+    arguments:
+      - '@media_album_av_phash.hash'
+      - '@entity_type.manager'
+      - '@queue'
+    tags:
+      - { name: drush.command }
+    public: true

@@ -1,0 +1,529 @@
+<?php
+
+namespace Drupal\media_album_av_phash\Service;
+
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\file\FileInterface;
+use Drupal\media\MediaInterface;
+use Drupal\media_album_s3\Service\DerivativeGenerator;
+use Drupal\media_album_s3\Service\RemoteFileStatusService;
+use Drupal\node\NodeInterface;
+use Intervention\Image\Drivers\Gd\Driver as GdDriver;
+use Intervention\ImageHash\ImageHasher;
+use Intervention\ImageHash\Strategies\DifferenceStrategy;
+use Psr\Log\LoggerInterface;
+
+/**
+ * Computes and compares perceptual hashes (pHash) of image medias.
+ *
+ * Hashes are computed from the local "medium" derivative whenever possible
+ * (~10 ms per image) instead of the original file (several hundred ms to
+ * decode a full-size photo through GD), keeping the load negligible. The
+ * resulting 64-bit fingerprints are stored as 16-char hex strings on each
+ * media, in the field created by this submodule.
+ */
+class PerceptualHashService {
+
+  /**
+   * Name of the field storing the hex fingerprint on image medias.
+   */
+  const FIELD_NAME = 'field_media_album_av_phash';
+
+  /**
+   * Image style used as the hashing source.
+   */
+  const HASH_STYLE = 'medium';
+
+  /**
+   * Bit counts for nibble XOR values (0-15).
+   */
+  const POPCOUNT = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+
+  /**
+   * The entity type manager.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   */
+  protected $entityTypeManager;
+
+  /**
+   * The file system service.
+   *
+   * @var \Drupal\Core\File\FileSystemInterface
+   */
+  protected $fileSystem;
+
+  /**
+   * The logger.
+   *
+   * @var \Psr\Log\LoggerInterface
+   */
+  protected $logger;
+
+  /**
+   * The S3-aware derivative generator, when media_album_s3 is present.
+   *
+   * @var \Drupal\media_album_s3\Service\DerivativeGenerator|null
+   */
+  protected $derivativeGenerator;
+
+  /**
+   * The authoritative remote file status service, when available.
+   *
+   * @var \Drupal\media_album_s3\Service\RemoteFileStatusService|null
+   */
+  protected $remoteFileStatus;
+
+  /**
+   * Cached list of image media bundle ids.
+   *
+   * @var string[]|null
+   */
+  protected $imageBundles;
+
+  /**
+   * Constructs a PerceptualHashService.
+   */
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger, ?DerivativeGenerator $derivative_generator = NULL, ?RemoteFileStatusService $remote_file_status = NULL) {
+    $this->entityTypeManager = $entity_type_manager;
+    $this->fileSystem = $file_system;
+    $this->logger = $logger;
+    $this->derivativeGenerator = $derivative_generator;
+    $this->remoteFileStatus = $remote_file_status;
+  }
+
+  /**
+   * Whether the intervention/imagehash library is available.
+   */
+  public function isAvailable(): bool {
+    return class_exists(ImageHasher::class) && class_exists(GdDriver::class);
+  }
+
+  /**
+   * Returns a configured hasher, or NULL when the library is absent.
+   */
+  protected function hasher(): ?ImageHasher {
+    if (!$this->isAvailable()) {
+      return NULL;
+    }
+    return new ImageHasher(new GdDriver(), new DifferenceStrategy());
+  }
+
+  /**
+   * Media bundle ids backed by the "image" source plugin.
+   *
+   * @return string[]
+   *   Bundle machine names (e.g. image, media_album_av_photo, photography).
+   */
+  public function imageBundles(): array {
+    if ($this->imageBundles !== NULL) {
+      return $this->imageBundles;
+    }
+    $this->imageBundles = [];
+    try {
+      foreach ($this->entityTypeManager->getStorage('media_type')->loadMultiple() as $bundle => $media_type) {
+        if ($media_type->getSource()->getPluginId() === 'image') {
+          $this->imageBundles[] = (string) $bundle;
+        }
+      }
+    }
+    catch (\Throwable $e) {
+      $this->logger->warning('Could not list image media bundles: @msg', ['@msg' => $e->getMessage()]);
+    }
+    return $this->imageBundles;
+  }
+
+  /**
+   * Computes the perceptual hash of a local image file.
+   *
+   * @param string $path
+   *   Local readable image path.
+   *
+   * @return string|null
+   *   16-char lowercase hex fingerprint, or NULL on failure.
+   */
+  public function hashLocalFile(string $path): ?string {
+    $hasher = $this->hasher();
+    if ($hasher === NULL || !is_file($path)) {
+      return NULL;
+    }
+    try {
+      return strtolower($hasher->hash($path)->toHex());
+    }
+    catch (\Throwable $e) {
+      $this->logger->warning('Perceptual hashing failed for @path: @msg', [
+        '@path' => $path,
+        '@msg' => $e->getMessage(),
+      ]);
+      return NULL;
+    }
+  }
+
+  /**
+   * Hamming distance between two hex fingerprints.
+   *
+   * @param string $a
+   *   First fingerprint (hex).
+   * @param string $b
+   *   Second fingerprint (hex).
+   *
+   * @return int
+   *   Number of differing bits (0 = identical). Invalid or empty input
+   *   yields PHP_INT_MAX so such items sort last and never match.
+   */
+  public static function hammingDistanceHex(string $a, string $b): int {
+    $a = strtolower(trim($a));
+    $b = strtolower(trim($b));
+    if ($a === '' || $b === '' || !ctype_xdigit($a) || !ctype_xdigit($b)) {
+      return PHP_INT_MAX;
+    }
+    if (strlen($a) !== strlen($b)) {
+      $max = max(strlen($a), strlen($b));
+      $a = str_pad($a, $max, '0', STR_PAD_LEFT);
+      $b = str_pad($b, $max, '0', STR_PAD_LEFT);
+    }
+    $distance = 0;
+    $length = strlen($a);
+    for ($i = 0; $i < $length; $i++) {
+      $distance += self::POPCOUNT[hexdec($a[$i]) ^ hexdec($b[$i])];
+    }
+    return $distance;
+  }
+
+  /**
+   * Returns the stored fingerprint of a media, if any.
+   */
+  public function getMediaHash(MediaInterface $media): ?string {
+    if (!$media->hasField(self::FIELD_NAME)) {
+      return NULL;
+    }
+    $value = $media->get(self::FIELD_NAME)->value;
+    return (is_string($value) && $value !== '') ? strtolower($value) : NULL;
+  }
+
+  /**
+   * Computes the fingerprint of a media from its medium derivative.
+   *
+   * The derivative is preferred (fast local decode). When
+   * $generate_derivative is TRUE a missing derivative is generated first
+   * (S3-aware through DerivativeGenerator when available) — a one-time
+   * cost per image, meant for the batch form. The original file is only
+   * decoded when $allow_source_fallback is TRUE.
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   The image media.
+   * @param bool $generate_derivative
+   *   Generate the medium derivative if missing.
+   * @param bool $allow_source_fallback
+   *   Decode the original file if no derivative is available.
+   *
+   * @return string|null
+   *   The hex fingerprint, or NULL when it could not be computed.
+   */
+  public function computeForMedia(MediaInterface $media, bool $generate_derivative = FALSE, bool $allow_source_fallback = FALSE): ?string {
+    $file = $this->sourceFile($media);
+    if ($file === NULL) {
+      return NULL;
+    }
+    $source_uri = $file->getFileUri();
+    $style = $this->entityTypeManager->getStorage('image_style')->load(self::HASH_STYLE);
+    if (!$style) {
+      $this->logger->warning('Image style @style not found, cannot hash media @mid.', [
+        '@style' => self::HASH_STYLE,
+        '@mid' => $media->id(),
+      ]);
+      return NULL;
+    }
+    $derivative_uri = $style->buildUri($source_uri);
+    $local = $this->localPath($derivative_uri);
+    $temp = NULL;
+    if ($local === NULL && $generate_derivative) {
+      $generated = FALSE;
+      if ($this->derivativeGenerator !== NULL) {
+        $generated = $this->derivativeGenerator->generate($style, $source_uri, $derivative_uri);
+      }
+      else {
+        try {
+          $generated = $style->createDerivative($source_uri, $derivative_uri);
+        }
+        catch (\Throwable $e) {
+          $this->logger->warning('Derivative generation failed for media @mid: @msg', [
+            '@mid' => $media->id(),
+            '@msg' => $e->getMessage(),
+          ]);
+        }
+      }
+      if ($generated) {
+        $this->remoteFileStatus?->invalidate($derivative_uri);
+        $local = $this->localPath($derivative_uri);
+        if ($local === NULL) {
+          $temp = $this->copyToTemp($derivative_uri);
+          $local = $temp;
+        }
+      }
+    }
+    if ($local === NULL && $allow_source_fallback) {
+      $source_local = $this->localPath($source_uri);
+      if ($source_local !== NULL) {
+        $local = $source_local;
+      }
+      else {
+        $temp = $this->copyToTemp($source_uri);
+        $local = $temp;
+      }
+    }
+    if ($local === NULL) {
+      return NULL;
+    }
+    $hash = $this->hashLocalFile($local);
+    if ($temp !== NULL && is_file($temp)) {
+      @unlink($temp);
+    }
+    return $hash;
+  }
+
+  /**
+   * Computes the fingerprint of a media and stores it on the media.
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   The image media.
+   * @param bool $generate_derivative
+   *   Generate the medium derivative if missing.
+   * @param bool $allow_source_fallback
+   *   Decode the original file if no derivative is available.
+   *
+   * @return string|null
+   *   The stored (or newly computed) fingerprint.
+   */
+  public function computeAndStore(MediaInterface $media, bool $generate_derivative = FALSE, bool $allow_source_fallback = FALSE): ?string {
+    if (!$media->hasField(self::FIELD_NAME)) {
+      return NULL;
+    }
+    $current = $this->getMediaHash($media);
+    $hash = $this->computeForMedia($media, $generate_derivative, $allow_source_fallback);
+    if ($hash === NULL) {
+      return $current;
+    }
+    if ($hash !== $current) {
+      try {
+        $media->set(self::FIELD_NAME, $hash);
+        $media->save();
+      }
+      catch (\Throwable $e) {
+        $this->logger->warning('Could not store perceptual hash on media @mid: @msg', [
+          '@mid' => $media->id(),
+          '@msg' => $e->getMessage(),
+        ]);
+      }
+    }
+    return $hash;
+  }
+
+  /**
+   * Orders ids by visual similarity (greedy nearest-neighbour chain).
+   *
+   * Starts from the first id of the initial order that has a fingerprint,
+   * then repeatedly appends the still-unused fingerprint closest to the
+   * last one (Hamming distance; ties keep the initial order). Ids without
+   * a fingerprint are appended last, in their initial order.
+   *
+   * @param array $hashes
+   *   Map of id => hex fingerprint (or NULL/empty when unknown).
+   * @param array $initial_order
+   *   Ids in their current order (also defines tie-breaking).
+   *
+   * @return array
+   *   The ids in similarity order.
+   */
+  public function orderIdsBySimilarity(array $hashes, array $initial_order): array {
+    $order = array_values(array_unique(array_merge($initial_order, array_keys($hashes))));
+    $position = array_flip($order);
+    $with_hash = [];
+    $without_hash = [];
+    foreach ($order as $id) {
+      $hash = $hashes[$id] ?? NULL;
+      if (is_string($hash) && $hash !== '') {
+        $with_hash[$id] = strtolower($hash);
+      }
+      else {
+        $without_hash[] = $id;
+      }
+    }
+    if ($with_hash === []) {
+      return $order;
+    }
+    $ordered = [];
+    $current = array_key_first($with_hash);
+    $ordered[] = $current;
+    unset($with_hash[$current]);
+    while ($with_hash !== []) {
+      $best_id = NULL;
+      $best_distance = PHP_INT_MAX;
+      $best_position = PHP_INT_MAX;
+      foreach ($with_hash as $candidate => $candidate_hash) {
+        $distance = self::hammingDistanceHex($hashes[$current], $candidate_hash);
+        if ($distance < $best_distance || ($distance === $best_distance && $position[$candidate] < $best_position)) {
+          $best_id = $candidate;
+          $best_distance = $distance;
+          $best_position = $position[$candidate];
+        }
+      }
+      $ordered[] = $best_id;
+      $current = $best_id;
+      unset($with_hash[$best_id]);
+    }
+    return array_merge($ordered, $without_hash);
+  }
+
+  /**
+   * Reorders the medias of an album node by visual similarity.
+   *
+   * The order is the delta order of the node's media reference field —
+   * exactly what the light table drag & drop persists.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node.
+   * @param bool $compute_missing
+   *   Compute (and store) fingerprints for medias that have none yet.
+   *
+   * @return array
+   *   Summary: success, changed, total, computed, missing (remaining
+   *   without fingerprint after this run), message.
+   */
+  public function reorderNodeBySimilarity(NodeInterface $node, bool $compute_missing): array {
+    $summary = [
+      'success' => FALSE,
+      'changed' => FALSE,
+      'total' => 0,
+      'computed' => 0,
+      'missing' => 0,
+      'message' => '',
+    ];
+    $field = $this->findMediaReferenceField($node);
+    if ($field === NULL) {
+      $summary['message'] = 'No media reference field found on this node.';
+      return $summary;
+    }
+    $ids = [];
+    foreach ($node->get($field)->getValue() as $item) {
+      if (!empty($item['target_id'])) {
+        $ids[] = (int) $item['target_id'];
+      }
+    }
+    $summary['total'] = count($ids);
+    if ($ids === []) {
+      $summary['success'] = TRUE;
+      $summary['message'] = 'This album contains no media.';
+      return $summary;
+    }
+    $medias = $this->entityTypeManager->getStorage('media')->loadMultiple($ids);
+    $hashes = [];
+    foreach ($ids as $mid) {
+      $hash = isset($medias[$mid]) ? $this->getMediaHash($medias[$mid]) : NULL;
+      if ($hash === NULL && $compute_missing && isset($medias[$mid])) {
+        $hash = $this->computeAndStore($medias[$mid], TRUE, FALSE);
+        if ($hash !== NULL) {
+          $summary['computed']++;
+        }
+      }
+      $hashes[$mid] = $hash;
+      if ($hash === NULL) {
+        $summary['missing']++;
+      }
+    }
+    $ordered = $this->orderIdsBySimilarity($hashes, $ids);
+    if ($ordered === $ids) {
+      $summary['success'] = TRUE;
+      $summary['message'] = 'Order unchanged (already sorted by similarity).';
+      return $summary;
+    }
+    $values = array_map(static fn($target_id) => ['target_id' => $target_id], $ordered);
+    $node->set($field, $values);
+    $node->save();
+    $summary['success'] = TRUE;
+    $summary['changed'] = TRUE;
+    $summary['message'] = sprintf('Reordered %d medias by visual similarity.', count($ordered));
+    return $summary;
+  }
+
+  /**
+   * Finds the media reference field of a node, if any.
+   *
+   * Mirrors MediaOrderService/MediaTrait semantics (including the custom
+   * media_album_media_reference field type).
+   */
+  public function findMediaReferenceField(NodeInterface $node): ?string {
+    foreach ($node->getFieldDefinitions() as $field_name => $definition) {
+      $type = $definition->getType();
+      if (($type === 'entity_reference' || $type === 'media_album_media_reference') && $definition->getSetting('target_type') === 'media') {
+        return $field_name;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Returns the source file entity of an image media, if readable.
+   */
+  protected function sourceFile(MediaInterface $media): ?FileInterface {
+    $source_field = $media->getSource()->getConfiguration()['source_field'] ?? NULL;
+    if ($source_field === NULL || !$media->hasField($source_field)) {
+      return NULL;
+    }
+    $file = $media->get($source_field)->entity;
+    if (!$file instanceof FileInterface) {
+      return NULL;
+    }
+    $mime = (string) $file->getMimeType();
+    return str_starts_with($mime, 'image/') ? $file : NULL;
+  }
+
+  /**
+   * Returns the local path of a URI when it is a real local file.
+   */
+  protected function localPath(string $uri): ?string {
+    try {
+      $real = $this->fileSystem->realpath($uri);
+    }
+    catch (\Throwable $e) {
+      return NULL;
+    }
+    return ($real !== NULL && $real !== FALSE && is_file($real)) ? $real : NULL;
+  }
+
+  /**
+   * Copies a (small) derivative URI to a local temporary file.
+   *
+   * @return string|null
+   *   The temporary path (caller must unlink), or NULL on failure.
+   */
+  protected function copyToTemp(string $uri): ?string {
+    $temp = @tempnam(sys_get_temp_dir(), 'phash_');
+    if ($temp === FALSE) {
+      return NULL;
+    }
+    try {
+      $source = @fopen($uri, 'rb');
+      if ($source === FALSE) {
+        @unlink($temp);
+        return NULL;
+      }
+      $dest = @fopen($temp, 'wb');
+      if ($dest === FALSE) {
+        fclose($source);
+        @unlink($temp);
+        return NULL;
+      }
+      stream_copy_to_stream($source, $dest);
+      fclose($source);
+      fclose($dest);
+      return is_file($temp) && filesize($temp) > 0 ? $temp : NULL;
+    }
+    catch (\Throwable $e) {
+      @unlink($temp);
+      return NULL;
+    }
+  }
+
+}

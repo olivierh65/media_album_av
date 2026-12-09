@@ -175,6 +175,7 @@
 .action-icon[data-icon="video"]::before { content: "🎬"; }
 .action-icon[data-icon="hierarchy"]::before { content: "🗂"; }
 .action-icon[data-icon="trash"]::before { content: "🗑"; }
+.action-icon[data-icon="fingerprint"]::before { content: "🖐"; }
 
 /* Album actions in table */
 .album-actions {

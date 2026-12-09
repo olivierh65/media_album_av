@@ -1,0 +1,159 @@
+<?php
+
+/**
+ * @file
+ * Perceptual hashing for image medias (media_album_av_phash submodule).
+ *
+ * Installing this submodule creates the field_media_album_av_phash field
+ * on image media bundles. Fingerprints are computed lazily:
+ *  - on media presave, only when the medium derivative already exists
+ *    locally (cheap path, ~10 ms);
+ *  - in batch from the admin form (generates the derivative if needed,
+ *    one-time cost per image).
+ */
+
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\media\MediaInterface;
+use Drupal\media_album_av_phash\Service\PerceptualHashService;
+
+/**
+ * Implements hook_install().
+ */
+function media_album_av_phash_install() {
+  media_album_av_phash_create_field();
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function media_album_av_phash_uninstall() {
+  $field_name = PerceptualHashService::FIELD_NAME;
+  /** @var \Drupal\media_album_av_phash\Service\PerceptualHashService $service */
+  $service = \Drupal::service('media_album_av_phash.hash');
+  foreach ($service->imageBundles() as $bundle) {
+    $instance = FieldConfig::loadByName('media', $bundle, $field_name);
+    if ($instance) {
+      $instance->delete();
+    }
+  }
+  $storage = FieldStorageConfig::load('media.' . $field_name);
+  if ($storage) {
+    $storage->delete();
+  }
+}
+
+/**
+ * Creates the phash field storage and instances on image bundles.
+ */
+function media_album_av_phash_create_field() {
+  $field_name = PerceptualHashService::FIELD_NAME;
+  if (!FieldStorageConfig::load('media.' . $field_name)) {
+    FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => 'media',
+      'type' => 'string',
+      'cardinality' => 1,
+      'settings' => ['max_length' => 16],
+    ])->save();
+  }
+  /** @var \Drupal\media_album_av_phash\Service\PerceptualHashService $service */
+  $service = \Drupal::service('media_album_av_phash.hash');
+  foreach ($service->imageBundles() as $bundle) {
+    if (FieldConfig::loadByName('media', $bundle, $field_name)) {
+      continue;
+    }
+    FieldConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => 'media',
+      'bundle' => $bundle,
+      'label' => t('Empreinte perceptuelle'),
+      'description' => t('Empreinte perceptuelle (pHash, 16 caractères hex) calculée depuis le dérivé medium. Utilisée pour le tri visuel et la détection de quasi-doublons. Ne pas éditer manuellement.'),
+      'required' => FALSE,
+      'settings' => ['max_length' => 16],
+    ])->save();
+    // Keep the field hidden in editing and display forms.
+    $form_display = \Drupal::entityTypeManager()->getStorage('entity_form_display')->load('media.' . $bundle . '.default');
+    if ($form_display) {
+      $form_display->removeComponent($field_name)->save();
+    }
+    $view_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('media.' . $bundle . '.default');
+    if ($view_display) {
+      $view_display->removeComponent($field_name)->save();
+    }
+  }
+}
+
+/**
+ * Implements hook_media_presave().
+ *
+ * Cheap path only: hash from the medium derivative when it already exists
+ * locally. Remote (S3) derivatives are left to the batch form, so saving a
+ * media never triggers a download or a full-size decode.
+ */
+function media_album_av_phash_media_presave(MediaInterface $media) {
+  if (!$media->hasField(PerceptualHashService::FIELD_NAME)) {
+    return;
+  }
+  $current = $media->get(PerceptualHashService::FIELD_NAME)->value;
+  if (is_string($current) && $current !== '') {
+    return;
+  }
+  /** @var \Drupal\media_album_av_phash\Service\PerceptualHashService $service */
+  $service = \Drupal::service('media_album_av_phash.hash');
+  if (!$service->isAvailable()) {
+    return;
+  }
+  $hash = $service->computeForMedia($media, FALSE, FALSE);
+  if ($hash !== NULL) {
+    $media->set(PerceptualHashService::FIELD_NAME, $hash);
+  }
+}
+
+/**
+ * Implements hook_requirements().
+ *
+ * The intervention/imagehash Composer package cannot be declared in the
+ * .info.yml (Drupal has no such mechanism): it is required at the site
+ * composer.json level and surface here instead, so a missing library is
+ * reported on the status report page rather than failing silently.
+ */
+function media_album_av_phash_requirements($phase) {
+  $requirements = [];
+  if ($phase == 'runtime') {
+    $missing = [];
+    if (!class_exists('\Intervention\ImageHash\ImageHasher')) {
+      $missing[] = t('package Composer <code>intervention/imagehash</code> (avec <code>intervention/image</code>)');
+    }
+    if (!extension_loaded('gd')) {
+      $missing[] = t('extension PHP <code>gd</code>');
+    }
+    $requirements['media_album_av_phash_library'] = [
+      'title' => t('Media Album AV Perceptual Hash library'),
+      'value' => $missing === [] ? t('Installée') : t('Absente'),
+      'severity' => $missing === [] ? REQUIREMENT_OK : REQUIREMENT_ERROR,
+      'description' => $missing === []
+        ? t('Empreintes perceptuelles disponibles (intervention/imagehash, driver GD).')
+        : t('Manquant : @list. Installez avec <code>composer require intervention/imagehash</code> (PHP ^8.3), puis lancez <code>drush cr</code>. Sans la librairie, le sous-module reste installable mais le calcul des empreintes est désactivé.', ['@list' => implode(', ', $missing)]),
+    ];
+  }
+  return $requirements;
+}
+
+/**
+ * Implements hook_views_data_alter().
+ *
+ * Registers the perceptual-hash sort on the phash field table, so it can
+ * be picked as a Views sort criterion in media-based views (light table).
+ */
+function media_album_av_phash_views_data_alter(array &$data) {
+  $table = 'media__' . PerceptualHashService::FIELD_NAME;
+  $field = PerceptualHashService::FIELD_NAME . '_value';
+  if (isset($data[$table][$field])) {
+    $data[$table][$field]['sort'] = [
+      'id' => 'media_album_av_phash',
+      'table' => $table,
+      'field' => $field,
+    ];
+  }
+}

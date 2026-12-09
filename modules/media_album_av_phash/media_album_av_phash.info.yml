@@ -1,0 +1,14 @@
+name: 'Media Album AV Perceptual Hash'
+type: module
+description: "Empreintes perceptuelles des images (intervention/imagehash) : champ de hachage sur les médias image, calcul en batch depuis le dérivé medium, tri Views par empreinte et réordonnancement d'album par similarité visuelle (light table)."
+core_version_requirement: ^10
+package: Custom
+configure: media_album_av_phash.batch
+dependencies:
+  - drupal:media
+  - drupal:field
+  - drupal:image
+  - drupal:views
+  - drupal:node
+  - media_album_av:media_album_av
+  - media_album_av_common:media_album_av_common

@@ -8,6 +8,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
+use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\node\NodeInterface;
 use Psr\Log\LoggerInterface;
 
@@ -45,18 +46,26 @@ class MediaAlbumAvStorageMigration {
   /**
    * The logger.
    *
-   * @var \Psr\Log\LoggerInterface
+   * @var \Drupal\Core\Logger\LoggerChannelFactoryInterface|\Psr\Log\LoggerInterface
    */
   protected LoggerInterface $logger;
 
   /**
+   * The authoritative remote file status service.
+   *
+   * @var \Drupal\media_album_s3\Service\RemoteFileStatusService|null
+   */
+  protected ?RemoteFileStatusService $remoteFileStatus;
+
+  /**
    * Constructs a MediaAlbumAvStorageMigration object.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, StreamWrapperManagerInterface $stream_wrapper_manager, LoggerInterface $logger) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, StreamWrapperManagerInterface $stream_wrapper_manager, LoggerInterface $logger, ?RemoteFileStatusService $remote_file_status = NULL) {
     $this->entityTypeManager = $entity_type_manager;
     $this->fileSystem = $file_system;
     $this->streamWrapperManager = $stream_wrapper_manager;
     $this->logger = $logger;
+    $this->remoteFileStatus = $remote_file_status;
   }
 
   /**
@@ -236,6 +245,13 @@ class MediaAlbumAvStorageMigration {
       }
 
       $file->setFileUri($new_uri);
+      // Record the authoritative size from the bucket listing: core
+      // preSave() re-derives it via filesize($uri), unreliable on
+      // S3-backed schemes, and a previously NULL size would survive.
+      $known_size = $this->remoteFileStatus?->getStatus($new_uri)['size'] ?? NULL;
+      if ($known_size !== NULL && $known_size > 0) {
+        $file->setSize((int) $known_size);
+      }
       $file->save();
       $result['files_moved']++;
 
@@ -252,7 +268,7 @@ class MediaAlbumAvStorageMigration {
       }
 
       // Remove the old source file once the new one is saved.
-      if (file_exists($old_uri)) {
+      if (!$this->fileKnownMissing($old_uri)) {
         try {
           $this->fileSystem->delete($old_uri);
         }
@@ -339,9 +355,13 @@ class MediaAlbumAvStorageMigration {
     }
 
     $thumbnail->setFileUri($new_uri);
+    $known_size = $this->remoteFileStatus?->getStatus($new_uri)['size'] ?? NULL;
+    if ($known_size !== NULL && $known_size > 0) {
+      $thumbnail->setSize((int) $known_size);
+    }
     $thumbnail->save();
 
-    if (file_exists($old_uri)) {
+    if (!$this->fileKnownMissing($old_uri)) {
       try {
         $this->fileSystem->delete($old_uri);
       }
@@ -408,7 +428,14 @@ class MediaAlbumAvStorageMigration {
    * content is staged in temporary:// first, then moved to the destination.
    */
   protected function copyThroughTempFile(string $source_uri, string $destination_uri): bool {
-    if (!file_exists($source_uri)) {
+    // file_exists() misses S3 objects uploaded directly to the bucket
+    // (stale s3fs cache): only abort when the source is known to be
+    // missing. An unknown status proceeds — fopen() below fails cleanly
+    // if the object really is absent.
+    if ($this->fileKnownMissing($source_uri)) {
+      $this->logger->warning('Source file @uri is known to be missing; skipping copy.', [
+        '@uri' => $source_uri,
+      ]);
       return FALSE;
     }
 
@@ -456,6 +483,9 @@ class MediaAlbumAvStorageMigration {
         ]);
         return FALSE;
       }
+      // The destination was just written: drop any memoised listing so
+      // later existence checks in this request see the new object.
+      $this->remoteFileStatus?->invalidate($destination_uri);
       return TRUE;
     }
     catch (\Exception $e) {
@@ -466,6 +496,22 @@ class MediaAlbumAvStorageMigration {
         @$this->fileSystem->delete($temp_uri);
       }
     }
+  }
+
+  /**
+   * Returns TRUE only when the URI is known to be absent.
+   *
+   * The file_exists() function is unreliable for S3-backed schemes
+   * (stale s3fs metadata cache): objects uploaded directly to the bucket
+   * look missing. An unknown status returns FALSE here so callers
+   * proceed (and let the actual operation such as fopen()/delete()
+   * decide) instead of skipping a valid file or leaking the old copy.
+   */
+  protected function fileKnownMissing(string $uri): bool {
+    if ($this->remoteFileStatus !== NULL) {
+      return $this->remoteFileStatus->isKnownMissing($uri);
+    }
+    return !file_exists($uri);
   }
 
 }

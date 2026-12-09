@@ -11,6 +11,7 @@ use Drupal\media_album_av\Service\MediaAlbumAvFileInspector;
 use Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
+use Drupal\s3fs\S3fsServiceInterface;
 
 /**
  * Kernel tests for the album integrity checker.
@@ -80,7 +81,13 @@ class MediaAlbumAvIntegrityCheckerTest extends KernelTestBase {
     ])->save();
 
     $this->checker = new MediaAlbumAvIntegrityChecker(
-      new MediaAlbumAvFileInspector(\Drupal::entityTypeManager())
+      new MediaAlbumAvFileInspector(
+        \Drupal::entityTypeManager(),
+        \Drupal::service('stream_wrapper_manager'),
+        \Drupal::configFactory(),
+        \Drupal::service('logger.factory'),
+        $this->createMock(S3fsServiceInterface::class),
+      )
     );
   }
 

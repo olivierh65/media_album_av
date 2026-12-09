@@ -17,7 +17,7 @@ services:
 
   media_album_av.file_inspector:
     class: Drupal\media_album_av\Service\MediaAlbumAvFileInspector
-    arguments: ['@entity_type.manager', '@stream_wrapper_manager', '@config.factory', '@logger.factory', '@s3fs']
+    arguments: ['@entity_type.manager', '@stream_wrapper_manager', '@config.factory', '@logger.factory', '@s3fs', '@?media_album_s3.remote_file_status']
 
   media_album_av.integrity_checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker
@@ -29,11 +29,11 @@ services:
 
   media_album_av.storage_migration:
     class: Drupal\media_album_av\Service\MediaAlbumAvStorageMigration
-    arguments: ['@entity_type.manager', '@file_system', '@stream_wrapper_manager', '@logger.channel.media_album_av']
+    arguments: ['@entity_type.manager', '@file_system', '@stream_wrapper_manager', '@logger.channel.media_album_av', '@?media_album_s3.remote_file_status']
 
   media_album_av.export_import:
     class: Drupal\media_album_av\Service\MediaAlbumAvExportImport
-    arguments: ['@entity_type.manager', '@file_system', '@logger.channel.media_album_av']
+    arguments: ['@entity_type.manager', '@file_system', '@logger.channel.media_album_av', '@?media_album_s3.remote_file_status']
 
   media_album_av.checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvChecker

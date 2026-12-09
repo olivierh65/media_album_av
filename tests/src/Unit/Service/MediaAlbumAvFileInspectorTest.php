@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\media_album_av\Unit\Service;
 
 use Drupal\Component\DependencyInjection\Container;
+use Drupal\Core\Config\Config;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -12,8 +13,10 @@ use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\Core\Url;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av\Service\MediaAlbumAvFileInspector;
+use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\s3fs\S3fsServiceInterface;
 use Drupal\Tests\UnitTestCase;
+use Psr\Log\LoggerInterface;
 
 /**
  * Tests the MediaAlbumAvFileInspector.
@@ -40,11 +43,11 @@ class MediaAlbumAvFileInspectorTest extends UnitTestCase {
     $stream_wrapper_manager = $this->createMock(StreamWrapperManagerInterface::class);
     $config_factory = $this->createMock(ConfigFactoryInterface::class);
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $s3fs_service = $this->createMock(\Drupal\s3fs\S3fsServiceInterface::class);
+    $s3fs_service = $this->createMock(S3fsServiceInterface::class);
 
     $stream_wrapper_manager->method('getViaUri')->willReturn(NULL);
-    $logger_factory->method('get')->willReturn($this->createMock(\Psr\Log\LoggerInterface::class));
-    $config_factory->method('get')->willReturn($this->createMock(\Drupal\Core\Config\Config::class));
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $config_factory->method('get')->willReturn($this->createMock(Config::class));
 
     $this->inspector = new MediaAlbumAvFileInspector(
       $entity_type_manager,
@@ -156,6 +159,68 @@ class MediaAlbumAvFileInspectorTest extends UnitTestCase {
    */
   public function testGetFileStatusForMissingFile(): void {
     $status = $this->inspector->getFileStatus('/tmp/albumav_definitely_missing_file_xyz');
+
+    $this->assertFalse($status['exists']);
+    $this->assertSame(0, $status['size']);
+  }
+
+  /**
+   * Builds an inspector delegating to a mocked RemoteFileStatusService.
+   */
+  protected function buildInspectorWithRemoteStatus(RemoteFileStatusService $remote_status): MediaAlbumAvFileInspector {
+    $stream_wrapper_manager = $this->createMock(StreamWrapperManagerInterface::class);
+    $stream_wrapper_manager->method('getViaUri')->willReturn(NULL);
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+
+    return new MediaAlbumAvFileInspector(
+      $this->createMock(EntityTypeManagerInterface::class),
+      $stream_wrapper_manager,
+      $this->createMock(ConfigFactoryInterface::class),
+      $logger_factory,
+      $this->createMock(S3fsServiceInterface::class),
+      $remote_status,
+    );
+  }
+
+  /**
+   * Tests getFileStatus() delegates to the remote status service.
+   *
+   * @covers ::getFileStatus
+   */
+  public function testGetFileStatusDelegatesToRemoteService(): void {
+    $remote_status = $this->createMock(RemoteFileStatusService::class);
+    $remote_status->method('getStatus')->willReturn([
+      'exists' => TRUE,
+      'size' => 42,
+      'is_directory' => FALSE,
+      'known' => TRUE,
+    ]);
+
+    $inspector = $this->buildInspectorWithRemoteStatus($remote_status);
+    $status = $inspector->getFileStatus('albumav://Albums/video.mp4');
+
+    $this->assertTrue($status['exists']);
+    $this->assertSame(42, $status['size']);
+  }
+
+  /**
+   * Tests an unknown remote status falls back to the stream wrapper.
+   *
+   * @covers ::getFileStatus
+   */
+  public function testGetFileStatusUnknownFallsBack(): void {
+    $remote_status = $this->createMock(RemoteFileStatusService::class);
+    $remote_status->method('getStatus')->willReturn([
+      'exists' => NULL,
+      'size' => 0,
+      'is_directory' => FALSE,
+      'known' => FALSE,
+    ]);
+    $remote_status->method('isS3Uri')->willReturn(FALSE);
+
+    $inspector = $this->buildInspectorWithRemoteStatus($remote_status);
+    $status = $inspector->getFileStatus('albumav://Albums/missing.mp4');
 
     $this->assertFalse($status['exists']);
     $this->assertSame(0, $status['size']);

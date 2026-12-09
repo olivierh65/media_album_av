@@ -364,7 +364,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
       'title' => $this->t('Exporting album @nid', ['@nid' => $nid]),
       'operations' => $operations,
       'finished' => [static::class, 'finishedExport'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ]);
   }
 
@@ -709,7 +709,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
       'title' => $this->t('Importing album package'),
       'operations' => $operations,
       'finished' => [static::class, 'finishedImport'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ]);
   }
 

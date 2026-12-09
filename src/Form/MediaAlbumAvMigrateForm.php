@@ -134,7 +134,7 @@ class MediaAlbumAvMigrateForm extends FormBase {
       'title' => $this->t('Migrating album media storage'),
       'operations' => $operations,
       'finished' => [static::class, 'finished'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ]);
   }
 

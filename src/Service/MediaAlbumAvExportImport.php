@@ -8,6 +8,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av_common\Service\MediaSaver;
+use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\node\NodeInterface;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
@@ -46,6 +47,13 @@ class MediaAlbumAvExportImport {
    * @var \Psr\Log\LoggerInterface
    */
   protected LoggerInterface $logger;
+
+  /**
+   * The authoritative remote file status service.
+   *
+   * @var \Drupal\media_album_s3\Service\RemoteFileStatusService|null
+   */
+  protected ?RemoteFileStatusService $remoteFileStatus;
 
   /**
    * Ensures a directory URI exists and is writable.
@@ -187,10 +195,11 @@ class MediaAlbumAvExportImport {
   /**
    * Constructs a MediaAlbumAvExportImport object.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, LoggerInterface $logger, ?RemoteFileStatusService $remote_file_status = NULL) {
     $this->entityTypeManager = $entity_type_manager;
     $this->fileSystem = $file_system;
     $this->logger = $logger;
+    $this->remoteFileStatus = $remote_file_status;
   }
 
 /**
@@ -1453,7 +1462,7 @@ class MediaAlbumAvExportImport {
       if ($skip_files) {
         $entry['files']['source'] = $relative;
       }
-      elseif (file_exists($file->getFileUri()) && @copy($file->getFileUri(), $files_dir . '/' . $relative)) {
+      elseif ($this->fileNotKnownMissing($file->getFileUri()) && @copy($file->getFileUri(), $files_dir . '/' . $relative)) {
         $entry['files']['source'] = $relative;
       }
     }
@@ -1468,7 +1477,7 @@ class MediaAlbumAvExportImport {
         if ($skip_files) {
           $entry['files']['thumbnail'] = $relative;
         }
-        elseif (file_exists($thumbnail->getFileUri()) && @copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
+        elseif ($this->fileNotKnownMissing($thumbnail->getFileUri()) && @copy($thumbnail->getFileUri(), $files_dir . '/' . $relative)) {
           $entry['files']['thumbnail'] = $relative;
         }
         else {
@@ -1490,6 +1499,21 @@ class MediaAlbumAvExportImport {
     }
 
     return $entry;
+  }
+
+  /**
+   * Returns FALSE only when the URI is known to be absent.
+   *
+   * The file_exists() function misses S3 objects uploaded directly to the bucket
+   * (stale s3fs metadata cache), which used to silently drop source files
+   * from exports. An unknown status returns TRUE so the copy is attempted;
+   * a failed copy still marks the entry as incomplete upstream.
+   */
+  protected function fileNotKnownMissing(string $uri): bool {
+    if ($this->remoteFileStatus !== NULL) {
+      return !$this->remoteFileStatus->isKnownMissing($uri);
+    }
+    return file_exists($uri);
   }
 
   /**
@@ -1693,6 +1717,14 @@ class MediaAlbumAvExportImport {
           'uri' => $target_uri,
           'status' => 0,
         ]);
+        // If the binary was already synced to its target location, record
+        // its authoritative size now: core preSave() cannot read it back
+        // through an S3-backed wrapper, and no later step revisits this
+        // entity in no_files mode.
+        $known_size = $this->remoteFileStatus?->getStatus($target_uri)['size'] ?? NULL;
+        if ($known_size !== NULL && $known_size > 0) {
+          $file->setSize((int) $known_size);
+        }
         try {
           $file->save();
         }
@@ -1762,7 +1794,7 @@ class MediaAlbumAvExportImport {
 
     // Legacy path: source file must be present in the package directory.
     $source_path = $files_dir . '/' . ($entry['files']['source'] ?? '');
-    if (!file_exists($source_path)) {
+    if (!$this->fileNotKnownMissing($source_path)) {
       return NULL;
     }
 

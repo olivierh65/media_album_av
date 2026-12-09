@@ -9,6 +9,7 @@ namespace Drupal\media_album_av\Form;
   use Drupal\image\Entity\ImageStyle;
   use Drupal\image\ImageStyleInterface;
   use Drupal\media_album_s3\Service\DerivativeGenerator;
+  use Drupal\media_album_s3\Service\RemoteFileStatusService;
   use Drupal\media_album_s3\Service\ThumbnailStorage;
   use Drupal\media_album_s3\Service\VideoThumbnailGenerator;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
@@ -51,6 +52,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   protected $videoThumbnailGenerator;
 
   /**
+   * The authoritative remote file status service.
+   *
+   * @var \Drupal\media_album_s3\Service\RemoteFileStatusService|null
+   */
+  protected $remoteFileStatus;
+
+  /**
    * Constructs a MediaAlbumAvRegenerateDerivativesForm object.
    */
   public function __construct(
@@ -58,11 +66,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     ThumbnailStorage $thumbnail_storage,
     DerivativeGenerator $derivative_generator,
     VideoThumbnailGenerator $video_thumbnail_generator,
+    ?RemoteFileStatusService $remote_file_status = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->thumbnailStorage = $thumbnail_storage;
     $this->derivativeGenerator = $derivative_generator;
     $this->videoThumbnailGenerator = $video_thumbnail_generator;
+    $this->remoteFileStatus = $remote_file_status;
   }
 
   /**
@@ -74,6 +84,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $container->get('media_album_s3.thumbnail_storage'),
       $container->get('media_album_s3.derivative_generator'),
       $container->get('media_album_s3.video_thumbnail_generator'),
+      $container->has('media_album_s3.remote_file_status') ? $container->get('media_album_s3.remote_file_status') : NULL,
     );
   }
 
@@ -489,13 +500,23 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
         if ($force) {
           $existing_uri = $this->thumbnailStorage->getVideoThumbnailUri($source_uri, $album_id);
           $file_system = \Drupal::service('file_system');
-          if ($file_system->exists($existing_uri)) {
+          // FileSystemInterface has no exists() method on Drupal 10 (and
+          // s3fs' S3fsFileSystemD103 does not provide one either): calling
+          // it fatals. Use the authoritative status service instead, and
+          // only skip the deletion when the file is known to be absent.
+          $known_missing = $this->remoteFileStatus !== NULL
+            ? $this->remoteFileStatus->isKnownMissing($existing_uri)
+            : !@file_exists($existing_uri);
+          if (!$known_missing) {
             $file_system->delete($existing_uri);
             // Also delete file entity if exists.
             $existing_files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $existing_uri]);
             foreach ($existing_files as $ef) {
               $ef->delete();
             }
+            // Drop memoised listings so the regeneration below does not
+            // see the just-deleted thumbnail as still present.
+            $this->remoteFileStatus?->invalidate($existing_uri);
           }
         }
 

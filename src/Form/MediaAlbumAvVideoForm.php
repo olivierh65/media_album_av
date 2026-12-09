@@ -501,7 +501,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant la suppression.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchDeleteFinished'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ];
     batch_set($batch);
     $batch_ref = &batch_get();
@@ -607,7 +607,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant la vérification.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchRescanFinished'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ];
     batch_set($batch);
     $batch_ref = &batch_get();
@@ -754,7 +754,7 @@ class MediaAlbumAvVideoForm extends FormBase {
       'error_message' => $this->t('Erreur pendant le traitement.'),
       'operations' => $operations,
       'finished' => [static::class, 'batchFinished'],
-      'file' => __FILE__,
+      'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ];
     batch_set($batch);
     // Total transmis à la 1re opération pour le calcul de progression.

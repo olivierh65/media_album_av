@@ -11,6 +11,7 @@ use Drupal\Core\StreamWrapper\StreamWrapperManager;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
+use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\s3fs\S3fsServiceInterface;
 use Psr\Log\LoggerInterface;
 
@@ -73,6 +74,17 @@ class MediaAlbumAvFileInspector {
   protected bool $s3Unavailable = FALSE;
 
   /**
+   * The shared authoritative remote file status service.
+   *
+   * When available (media_album_s3 module enabled), all status checks are
+   * delegated to it; the legacy listing code below only remains as a
+   * fallback for environments without that module.
+   *
+   * @var \Drupal\media_album_s3\Service\RemoteFileStatusService|null
+   */
+  protected ?RemoteFileStatusService $remoteFileStatus;
+
+  /**
    * Constructs the file inspector.
    */
   public function __construct(
@@ -81,12 +93,14 @@ class MediaAlbumAvFileInspector {
     ConfigFactoryInterface $config_factory,
     LoggerChannelFactoryInterface $logger_factory,
     S3fsServiceInterface $s3fs_service,
+    ?RemoteFileStatusService $remote_file_status = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->streamWrapperManager = $stream_wrapper_manager;
     $this->configFactory = $config_factory;
     $this->logger = $logger_factory->get('media_album_av');
     $this->s3fsService = $s3fs_service;
+    $this->remoteFileStatus = $remote_file_status;
   }
 
   /**
@@ -166,15 +180,27 @@ class MediaAlbumAvFileInspector {
    *   Real existence and size in bytes.
    */
   public function getFileStatus(string $uri): array {
+    if ($this->remoteFileStatus !== NULL) {
+      $status = $this->remoteFileStatus->getStatus($uri);
+      if ($status['known']) {
+        return [
+          'exists' => $status['exists'],
+          'size' => $status['size'],
+        ];
+      }
+      // Unknown status (S3 unreachable): fall back to the stream wrapper
+      // below so the report/check page still renders.
+    }
+
     $s3_info = $this->getS3ObjectInfo($uri);
     if ($s3_info !== NULL) {
       return $s3_info;
     }
 
-    $exists = file_exists($uri);
+    $exists = @file_exists($uri);
     return [
       'exists' => $exists,
-      'size' => $exists ? (int) filesize($uri) : 0,
+      'size' => $exists ? (int) @filesize($uri) : 0,
     ];
   }
 
@@ -182,6 +208,9 @@ class MediaAlbumAvFileInspector {
    * Returns TRUE when the URI is handled by the S3 stream wrapper.
    */
   public function isS3Uri(string $uri): bool {
+    if ($this->remoteFileStatus !== NULL) {
+      return $this->remoteFileStatus->isS3Uri($uri);
+    }
     try {
       $wrapper = $this->streamWrapperManager->getViaUri($uri);
     }
@@ -195,6 +224,9 @@ class MediaAlbumAvFileInspector {
    * Computes the S3 object key for a URI (mirrors S3fsStream logic).
    */
   public function getS3Key(string $uri): ?string {
+    if ($this->remoteFileStatus !== NULL) {
+      return $this->remoteFileStatus->getS3Key($uri);
+    }
     $scheme = StreamWrapperManager::getScheme($uri);
     $target = ltrim((string) StreamWrapperManager::getTarget($uri), '/');
     $config = $this->configFactory->get('s3fs.settings');

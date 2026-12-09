@@ -1,0 +1,14 @@
+services:
+  logger.channel.media_album_av_phash:
+    parent: logger.channel_base
+    arguments: ['media_album_av_phash']
+
+  media_album_av_phash.hash:
+    class: Drupal\media_album_av_phash\Service\PerceptualHashService
+    arguments:
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@logger.channel.media_album_av_phash'
+      - '@?media_album_s3.derivative_generator'
+      - '@?media_album_s3.remote_file_status'
+    public: true

@@ -5,7 +5,6 @@ namespace Drupal\media_album_av\Form;
 use Drupal\Component\Utility\Html;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
-use Drupal\media_album_av\Service\MediaAlbumAvDerivativesMaintenance;
 use Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -15,21 +14,16 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class MediaAlbumAvRepairForm extends FormBase {
 
   protected MediaAlbumAvIntegrityChecker $checker;
-  protected MediaAlbumAvDerivativesMaintenance $derivativesMaintenance;
 
-  public function __construct(MediaAlbumAvIntegrityChecker $checker, MediaAlbumAvDerivativesMaintenance $derivatives_maintenance) {
+  public function __construct(MediaAlbumAvIntegrityChecker $checker) {
     $this->checker = $checker;
-    $this->derivativesMaintenance = $derivatives_maintenance;
   }
 
   /**
    *
    */
   public static function create(ContainerInterface $container) {
-    return new static(
-      $container->get('media_album_av.integrity_checker'),
-      $container->get('media_album_av.derivatives_maintenance')
-    );
+    return new static($container->get('media_album_av.integrity_checker'));
   }
 
   /**
@@ -175,19 +169,6 @@ class MediaAlbumAvRepairForm extends FormBase {
       ];
     }
 
-    $form['derivatives'] = [
-      '#type' => 'details',
-      '#title' => $this->t('Image derivatives maintenance'),
-      '#open' => TRUE,
-    ];
-
-    $form['derivatives']['force_regenerate'] = [
-      '#type' => 'checkbox',
-      '#title' => $this->t('Force regenerate existing derivatives'),
-      '#default_value' => FALSE,
-      '#description' => $this->t('If checked, existing derivatives are flushed before regeneration.'),
-    ];
-
     $form['actions'] = ['#type' => 'actions'];
 
     if ($issues) {
@@ -197,14 +178,6 @@ class MediaAlbumAvRepairForm extends FormBase {
         '#button_type' => 'primary',
       ];
     }
-
-    $form['actions']['regenerate_derivatives'] = [
-      '#type' => 'submit',
-      '#value' => $this->t('Generate image derivatives'),
-      '#submit' => ['::regenerateDerivativesSubmit'],
-      '#limit_validation_errors' => [],
-      '#button_type' => $issues ? 'secondary' : 'primary',
-    ];
 
     $form['actions']['cancel'] = [
       '#type' => 'submit',
@@ -241,28 +214,6 @@ class MediaAlbumAvRepairForm extends FormBase {
         '@albums' => $stats['albums'],
       ]
     );
-
-    $form_state->setRedirect('<current>');
-  }
-
-  /**
-   * Submit callback for derivatives generation maintenance.
-   */
-  public function regenerateDerivativesSubmit(array &$form, FormStateInterface $form_state) {
-    $force = (bool) $form_state->getValue('force_regenerate');
-    $stats = $this->derivativesMaintenance->regenerateAll($force);
-
-    $this->messenger()->addStatus($this->t(
-      'Derivatives maintenance done. Albums: @albums, medias: @medias, images: @images, styles: @styles, generated: @generated, errors: @errors.',
-      [
-        '@albums' => $stats['albums_scanned'],
-        '@medias' => $stats['medias_scanned'],
-        '@images' => $stats['images_processed'],
-        '@styles' => $stats['styles_count'],
-        '@generated' => $stats['derivatives_generated'],
-        '@errors' => $stats['errors'],
-      ]
-    ));
 
     $form_state->setRedirect('<current>');
   }

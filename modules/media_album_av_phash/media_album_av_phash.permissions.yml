@@ -1,0 +1,4 @@
+administer media_album_av_phash:
+  title: 'Gérer les empreintes perceptuelles des images'
+  description: "Calculer les empreintes perceptuelles (pHash) des médias image et réordonner les albums par similarité visuelle."
+  restrict access: true

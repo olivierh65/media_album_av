@@ -1344,6 +1344,11 @@ class MediaAlbumAvExportImport {
       'status' => $node->isPublished(),
       'fields' => [],
       'media_order' => [],
+      // Accès par lien album->media (allowed_roles, allowed_users,
+      // in_album_gallery), indexé par ancien mid. Clé additive au
+      // manifest (version 1) : media_order reste une liste d'entiers
+      // pour les anciens consommateurs.
+      'media_link_access' => [],
     ];
 
     foreach ($node->getFields() as $field_name => $field) {
@@ -1361,6 +1366,19 @@ class MediaAlbumAvExportImport {
       if ($field_name === 'field_media_album_av_media') {
         foreach ($node->get($field_name)->getValue() as $item) {
           $data['media_order'][] = (int) $item['target_id'];
+          // Les colonnes du lien (rôles/utilisateurs autorisés et flag
+          // d'affichage dans cet album) font partie du delta, pas du
+          // média : sans sérialisation ici, l'import les perdrait et
+          // les médias restreints deviendraient publics/visibles.
+          $mid = (int) ($item['target_id'] ?? 0);
+          if ($mid > 0) {
+            $gallery = $item['in_album_gallery'] ?? NULL;
+            $data['media_link_access'][(string) $mid] = [
+              'allowed_roles' => $this->decodeLinkIdList($item['allowed_roles'] ?? NULL),
+              'allowed_users' => $this->decodeLinkIdList($item['allowed_users'] ?? NULL),
+              'in_album_gallery' => ($gallery === NULL || $gallery === '') ? NULL : (int) (bool) $gallery,
+            ];
+          }
         }
         continue;
       }
@@ -1409,6 +1427,13 @@ class MediaAlbumAvExportImport {
     // Export non-source fields (taxonomy, etc.).
     foreach ($media->getFields() as $field_name => $field) {
       if ($field_name === $source_field || $field_name === 'thumbnail') {
+        continue;
+      }
+      // Ancien flag global d'affichage, remplacé par in_album_gallery
+      // sur le lien album->media et en cours de suppression
+      // (update 10314) : ne plus l'exporter, même sur un site qui
+      // n'a pas encore appliqué la mise à jour de suppression.
+      if ($field_name === 'field_media_album_av_in_gallery') {
         continue;
       }
       if (strpos($field_name, 'field_media_album_av_') !== 0 && $field_name !== 'directory' && $field_name !== 'name') {
@@ -1649,6 +1674,11 @@ class MediaAlbumAvExportImport {
 
       $fields = [];
       foreach ($entry['fields'] ?? [] as $field_name => $values) {
+        // Manifest legacy : l'ancien flag global est supprimé
+        // (update 10314), ne pas tenter de l'appliquer au média cible.
+        if ($field_name === 'field_media_album_av_in_gallery') {
+          continue;
+        }
         $fields[$field_name] = $this->remapFieldValues($values, $tid_map);
       }
 
@@ -1786,6 +1816,11 @@ class MediaAlbumAvExportImport {
 
     $fields = [];
     foreach ($entry['fields'] ?? [] as $field_name => $values) {
+      // Manifest legacy : l'ancien flag global est supprimé
+      // (update 10314), ne pas tenter de l'appliquer au média cible.
+      if ($field_name === 'field_media_album_av_in_gallery') {
+        continue;
+      }
       $fields[$field_name] = $this->remapFieldValues($values, $tid_map);
     }
 
@@ -1976,6 +2011,130 @@ class MediaAlbumAvExportImport {
     // but absent from the manifest are kept at the end (reorderAlbumMedias
     // behavior), so a partial reimport never deletes anything.
     $manager->reorderAlbumMedias($node, $ordered_mids, $result['field']);
+    // addMediaToAlbum()/reorderAlbumMedias() ne posent que target_id :
+    // restaurer les colonnes du lien (rôles/utilisateurs autorisés,
+    // flag d'affichage dans cet album) depuis le manifest, sinon les
+    // médias restreints importés deviennent publics et visibles.
+    $this->applyMediaLinkAccess($node, $album, $mid_map, $result['field']);
+  }
+
+  /**
+   * Décode une liste d'identifiants portée par un lien album->media.
+   *
+   * En base, allowed_roles/allowed_users sont stockés en JSON ; dans le
+   * manifest ils sont exportés en tableau. Les deux formes sont
+   * acceptées ici (manifest anciens ou fabriqués à la main inclus).
+   *
+   * @return string[]
+   *   Identifiants non vides, dédoublonnés, en chaînes.
+   */
+  protected function decodeLinkIdList($value): array {
+    if (is_string($value)) {
+      $value = json_decode($value, TRUE);
+    }
+    if (!is_array($value)) {
+      return [];
+    }
+    $list = [];
+    foreach ($value as $entry) {
+      if (is_scalar($entry) && ($entry = trim((string) $entry)) !== '') {
+        $list[] = $entry;
+      }
+    }
+    return array_values(array_unique($list));
+  }
+
+  /**
+   * Restaure les colonnes du lien album->media depuis le manifest.
+   *
+   * addMediaToAlbum() et reorderAlbumMedias() (media_album_av_common)
+   * ne posent que target_id : sans cette restauration, les médias
+   * restreints à certains rôles/utilisateurs deviendraient publics et
+   * les médias masqués dans l'album source réapparaîtraient. Les
+   * manifests sans media_link_access (anciens exports) sont ignorés :
+   * les liens gardent alors les défauts (public, visible).
+   *
+   * @param array $mid_map
+   *   Map ancien mid => nouveau mid.
+   */
+  protected function applyMediaLinkAccess(NodeInterface $node, array $album, array $mid_map, ?string $field_name = NULL): void {
+    $access = $album['media_link_access'] ?? [];
+    if (!is_array($access) || $access === []) {
+      return;
+    }
+    $by_new_mid = [];
+    foreach ($access as $old_mid => $values) {
+      if (!is_array($values) || !isset($mid_map[(int) $old_mid])) {
+        continue;
+      }
+      $by_new_mid[(int) $mid_map[(int) $old_mid]] = $values;
+    }
+    if ($by_new_mid === []) {
+      return;
+    }
+
+    $field = $field_name ?: 'field_media_album_av_media';
+    // Recharge le nœud : add/reorder ont pu sauver via leur propre copie.
+    $fresh = $this->entityTypeManager->getStorage('node')->load($node->id());
+    if (!$fresh instanceof NodeInterface || !$fresh->hasField($field)) {
+      return;
+    }
+
+    $changed = FALSE;
+    foreach ($fresh->get($field) as $item) {
+      $mid = (int) ($item->target_id ?? 0);
+      if (!isset($by_new_mid[$mid])) {
+        continue;
+      }
+      $values = $by_new_mid[$mid];
+      try {
+        $roles = $this->decodeLinkIdList($values['allowed_roles'] ?? NULL);
+        if (method_exists($item, 'setAllowedRoles')) {
+          $item->setAllowedRoles($roles);
+        }
+        else {
+          $item->set('allowed_roles', $roles ? json_encode(array_values($roles)) : NULL);
+        }
+
+        $users = array_values(array_unique(array_filter(
+          array_map('intval', $this->decodeLinkIdList($values['allowed_users'] ?? NULL)),
+          static fn($uid) => $uid > 0
+        )));
+        if (method_exists($item, 'setAllowedUsers')) {
+          $item->setAllowedUsers($users);
+        }
+        else {
+          $item->set('allowed_users', $users ? json_encode($users) : NULL);
+        }
+
+        if (array_key_exists('in_album_gallery', $values)) {
+          $gallery = $values['in_album_gallery'];
+          if ($gallery === NULL || $gallery === '') {
+            $item->set('in_album_gallery', NULL);
+          }
+          elseif (method_exists($item, 'setInAlbumGallery')) {
+            $item->setInAlbumGallery((bool) $gallery);
+          }
+          else {
+            $item->set('in_album_gallery', (int) (bool) $gallery);
+          }
+        }
+        $changed = TRUE;
+      }
+      catch (\Throwable $e) {
+        // Champ cible sans les colonnes du lien (entity_reference
+        // standard) : ne pas faire échouer l'import pour autant.
+        $this->logger->warning('Could not restore link access for media @mid in album @nid: @error.', [
+          '@mid' => $mid,
+          '@nid' => $node->id(),
+          '@error' => $e->getMessage(),
+        ]);
+      }
+    }
+
+    if ($changed) {
+      $fresh->save();
+    }
   }
 
   /**

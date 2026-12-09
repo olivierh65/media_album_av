@@ -1218,3 +1218,97 @@ function media_album_av_update_10313(): string {
 
   return t('Created media_album_av_export_history table; migrated @count legacy State entr(ies).', ['@count' => $migrated]);
 }
+
+/**
+ * Remove the legacy global gallery flag from media entities.
+ *
+ * field_media_album_av_in_gallery ("Afficher dans la galerie") lived on
+ * the media entity, so hiding a media hid it in every album. It was
+ * replaced by the per-link in_album_gallery column (updates
+ * 10306/10307) and is no longer read by any display: delete the field.
+ *
+ * Before deleting, links whose per-link flag was never set (NULL) and
+ * whose media is still globally hidden are marked hidden, so no
+ * currently-hidden media reappears. Links with an explicit per-link
+ * value are left untouched: a blanket re-run of the 10306 migration
+ * would override deliberate per-album choices made since.
+ */
+function media_album_av_update_10314(): string {
+  $field_name = 'field_media_album_av_in_gallery';
+  $migrated = 0;
+
+  $field_storage = FieldStorageConfig::loadByName('media', $field_name);
+  if ($field_storage) {
+    // 1. Migration sélective : seuls les liens sans valeur per-link
+    // explicite héritent du flag global.
+    $database = \Drupal::database();
+    $schema = $database->schema();
+    $data_table = 'node__field_media_album_av_media';
+    $revision_table = 'node_revision__field_media_album_av_media';
+    $column = 'field_media_album_av_media_in_album_gallery';
+    if ($schema->tableExists($data_table) && $schema->fieldExists($data_table, $column)) {
+      $mids_hidden = [];
+      try {
+        $mids_hidden = array_values(\Drupal::entityQuery('media')
+          ->condition($field_name, 0)
+          ->accessCheck(FALSE)
+          ->execute());
+      }
+      catch (\Throwable $e) {
+        \Drupal::logger('media_album_av')->warning('Legacy gallery flag removal: could not query hidden media: @msg', ['@msg' => $e->getMessage()]);
+      }
+      if (!empty($mids_hidden)) {
+        $migrated = (int) $database->update($data_table)
+          ->fields([$column => 0])
+          ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+          ->condition($column, NULL, 'IS')
+          ->execute();
+        if ($schema->tableExists($revision_table) && $schema->fieldExists($revision_table, $column)) {
+          try {
+            $database->update($revision_table)
+              ->fields([$column => 0])
+              ->condition('field_media_album_av_media_target_id', $mids_hidden, 'IN')
+              ->condition($column, NULL, 'IS')
+              ->execute();
+          }
+          catch (\Throwable $e) {
+            // The data table is authoritative; revisions are best effort.
+          }
+        }
+      }
+    }
+
+    // 2. Retirer le champ des displays des bundles concernés.
+    $bundles = ['media_album_av_photo', 'media_album_av_video'];
+    $field_configs = \Drupal::entityTypeManager()
+      ->getStorage('field_config')
+      ->loadByProperties(['field_name' => $field_name]);
+    foreach ($field_configs as $field_config) {
+      $bundles[] = $field_config->get('bundle');
+    }
+    $bundles = array_values(array_unique($bundles));
+    foreach ($bundles as $bundle) {
+      $form_display = EntityFormDisplay::load("media.{$bundle}.default");
+      if ($form_display && $form_display->hasComponent($field_name)) {
+        $form_display->removeComponent($field_name);
+        $form_display->save();
+      }
+      $view_display = EntityViewDisplay::load("media.{$bundle}.default");
+      if ($view_display && $view_display->hasComponent($field_name)) {
+        $view_display->removeComponent($field_name);
+        $view_display->save();
+      }
+    }
+
+    // 3. Supprimer les instances puis le stockage du champ.
+    foreach ($field_configs as $field_config) {
+      $field_config->delete();
+    }
+    $field_storage = FieldStorageConfig::loadByName('media', $field_name);
+    if ($field_storage) {
+      $field_storage->delete();
+    }
+  }
+
+  return t('Removed legacy global gallery flag (field_media_album_av_in_gallery); @count unset link(s) marked hidden from it.', ['@count' => $migrated]);
+}

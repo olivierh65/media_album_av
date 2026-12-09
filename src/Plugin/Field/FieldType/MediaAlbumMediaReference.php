@@ -44,8 +44,9 @@ class MediaAlbumMediaReference extends EntityReferenceItem {
       'description' => 'JSON array of user IDs allowed to view this media in this album.',
     ];
     // Per-album gallery visibility flag. Replaces the former global
-    // field_media_album_av_in_gallery on the media entity: a media can be
-    // hidden in one album while staying visible in another.
+    // gallery flag on the media entity (removed in update 10314): a
+    // media can be hidden in one album while staying visible in
+    // another.
     $schema['columns']['in_album_gallery'] = [
       'type' => 'int',
       'size' => 'tiny',

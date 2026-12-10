@@ -10,6 +10,10 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
  * Form to check and display media album references.
+ *
+ * This is the "Maintenance" tab: integrity checks (references, files,
+ * storage configuration, videos) with, in the results, the repair of
+ * broken references and links to correct unreadable videos.
  */
 class MediaAlbumAvCheckForm extends FormBase {
 
@@ -18,8 +22,14 @@ class MediaAlbumAvCheckForm extends FormBase {
    */
   protected MediaAlbumAvChecker $checker;
 
-  public function __construct(MediaAlbumAvChecker $checker) {
+  /**
+   * The integrity checker used by the embedded repair section.
+   */
+  protected ?\Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker $integrityChecker;
+
+  public function __construct(MediaAlbumAvChecker $checker, ?\Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker $integrity_checker = NULL) {
     $this->checker = $checker;
+    $this->integrityChecker = $integrity_checker;
   }
 
   /**
@@ -27,7 +37,8 @@ class MediaAlbumAvCheckForm extends FormBase {
    */
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('media_album_av.checker')
+      $container->get('media_album_av.checker'),
+      $container->get('media_album_av.integrity_checker')
     );
   }
 
@@ -73,6 +84,7 @@ class MediaAlbumAvCheckForm extends FormBase {
         'references' => $this->t('Media references (broken links, missing media)'),
         'files' => $this->t('Source files (existence on storage)'),
         'storage_config' => $this->t('Album storage configuration (storage location, derivatives storage)'),
+        'videos' => $this->t('Videos (not yet verified: may be unreadable in the browser — codec/faststart; correction is proposed in the results, via the Videos tool)'),
       ],
       '#default_value' => ['references', 'files', 'storage_config'],
     ];
@@ -110,8 +122,12 @@ class MediaAlbumAvCheckForm extends FormBase {
       'missing_media' => 0,
       'no_file' => 0,
       'missing_files' => 0,
+      'videos_unchecked' => 0,
     ];
     $anomalies = [];
+    // Albums with reference/file anomalies: candidates for the repair
+    // section below (same scope as MediaAlbumAvIntegrityChecker::repair()).
+    $repairable = [];
     foreach ($albums as $nid => $album_data) {
       $album_label = $this->t('@title (NID @nid)', [
         '@title' => $album_data['title'],
@@ -130,6 +146,7 @@ class MediaAlbumAvCheckForm extends FormBase {
 
         if (!$media_info['media_exists']) {
           $totals['missing_media']++;
+          $repairable[$nid] = $album_data['title'];
           $anomalies[] = [
             'album' => $album_label,
             'delta' => $media_info['delta'],
@@ -143,6 +160,7 @@ class MediaAlbumAvCheckForm extends FormBase {
 
         if (empty($media_info['files'])) {
           $totals['no_file']++;
+          $repairable[$nid] = $album_data['title'];
           $anomalies[] = [
             'album' => $album_label,
             'delta' => $media_info['delta'],
@@ -159,6 +177,7 @@ class MediaAlbumAvCheckForm extends FormBase {
             continue;
           }
           $totals['missing_files']++;
+          $repairable[$nid] = $album_data['title'];
           $file_markup = '<span class="media-album-av-tip" title="'
             . Html::escape((string) $this->t('File path: @uri', ['@uri' => $file_info['uri']]))
             . '">' . Html::escape($file_info['filename']) . '</span>';
@@ -176,10 +195,28 @@ class MediaAlbumAvCheckForm extends FormBase {
             'file' => ['data' => ['#markup' => $file_markup]],
           ];
         }
+
+        // Video check: a video never verified by the Videos tool rescan
+        // may be unreadable in the browser (codec, missing faststart).
+        // Propose the correction there, filtered on this album.
+        $video_info = $media_info['video'] ?? NULL;
+        if (!empty($video_info['is_video']) && empty($video_info['checked'])) {
+          $totals['videos_unchecked']++;
+          $videos_url = \Drupal\Core\Url::fromRoute('media_album_av.videos', [], ['query' => ['album' => $nid]])->toString();
+          $video_file = Html::escape($video_info['filename'] ?: $media_info['media_name']);
+          $anomalies[] = [
+            'album' => $album_label,
+            'delta' => $media_info['delta'],
+            'media_id' => $media_info['media_id'],
+            'media_name' => ['data' => ['#markup' => '🎬 ' . $media_name]],
+            'problem' => $this->t('Video not verified (possibly unreadable)'),
+            'file' => ['data' => ['#markup' => $video_file . '<br><a href="' . Html::escape($videos_url) . '">' . $this->t('Diagnose / fix in the Videos tool (album @nid)', ['@nid' => $nid]) . '</a>']],
+          ];
+        }
       }
     }
 
-    $has_issues = $totals['missing_media'] || $totals['no_file'] || $totals['missing_files'];
+    $has_issues = $totals['missing_media'] || $totals['no_file'] || $totals['missing_files'] || $totals['videos_unchecked'];
     $summary = '<p class="media-album-av-summary' . ($has_issues ? ' has-issues' : '') . '">'
       . $this->t('@albums albums, @media media, @broken broken media references, @nofile media without files, @missing missing files.', [
         '@albums' => count($albums),
@@ -189,6 +226,11 @@ class MediaAlbumAvCheckForm extends FormBase {
         '@missing' => $totals['missing_files'],
       ])
       . '</p>';
+    if (in_array('videos', $selected, TRUE)) {
+      $summary .= '<p class="media-album-av-summary' . ($totals['videos_unchecked'] ? ' has-issues' : '') . '">'
+        . $this->t('@count video(s) not verified yet (see anomalies: correction via the Videos tool).', ['@count' => $totals['videos_unchecked']])
+        . '</p>';
+    }
 
     // Album storage configuration check (Option C prerequisites).
     $storage_issues = $this->collectStorageConfigIssues(array_keys($albums));
@@ -202,7 +244,7 @@ class MediaAlbumAvCheckForm extends FormBase {
     }
 
     $form['intro'] = [
-      '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
+      '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. Broken references can be repaired from the Repair section; unverified videos link to the Videos tool for correction. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
     ];
 
     $anomaly_count = count($anomalies);
@@ -238,6 +280,45 @@ class MediaAlbumAvCheckForm extends FormBase {
       $form['anomalies']['status'] = [
         '#markup' => '<p class="media-album-av-summary"><strong>✅ '
         . $this->t('No anomaly detected.') . '</strong></p>',
+      ];
+    }
+
+    // Repair section (formerly the separate "Repair" tab): remove broken
+    // references (and optionally media with missing files) from the
+    // albums flagged above. Only album references are removed; media
+    // entities themselves are kept (same semantics as the Repair form).
+    if (!empty($repairable)) {
+      $form['repair'] = [
+        '#type' => 'details',
+        '#title' => $this->t('Repair album references (@count album(s))', ['@count' => count($repairable)]),
+        '#open' => TRUE,
+        '#attributes' => ['class' => ['media-album-av-repair']],
+      ];
+      $repair_options = [];
+      foreach ($repairable as $repair_nid => $repair_title) {
+        $repair_options[$repair_nid] = $this->t('@title (NID @nid)', ['@title' => $repair_title, '@nid' => $repair_nid]);
+      }
+      $form['repair']['albums'] = [
+        '#type' => 'checkboxes',
+        '#title' => $this->t('Albums to repair'),
+        '#options' => $repair_options,
+        '#default_value' => array_keys($repair_options),
+        '#parents' => ['repair_albums'],
+      ];
+      $form['repair']['remove_missing_files'] = [
+        '#type' => 'checkbox',
+        '#title' => $this->t('Also remove media whose file is missing'),
+        '#default_value' => FALSE,
+        '#description' => $this->t('Only references are removed from the album; the media entities themselves are kept. Leave unchecked to only remove broken media references.'),
+        '#parents' => ['repair_remove_missing_files'],
+        '#return_value' => TRUE,
+      ];
+      $form['repair']['submit'] = [
+        '#type' => 'submit',
+        '#value' => $this->t('Repair selected albums'),
+        '#button_type' => 'primary',
+        '#submit' => [[$this, 'submitRepair']],
+        '#limit_validation_errors' => [],
       ];
     }
 
@@ -384,6 +465,47 @@ class MediaAlbumAvCheckForm extends FormBase {
     ];
 
     return $form;
+  }
+
+  /**
+   * Submits the repair section of the results (Maintenance tab).
+   *
+   * Same semantics as MediaAlbumAvRepairForm: references to missing
+   * media are always removed; media with missing files only when the
+   * corresponding checkbox is ticked. Media entities are kept.
+   */
+  public function submitRepair(array &$form, FormStateInterface $form_state): void {
+    $checker = $this->integrityChecker
+      ?? \Drupal::service('media_album_av.integrity_checker');
+    $selected = array_values(array_filter(array_map('intval', (array) $form_state->getValue('repair_albums', []))));
+    $remove_missing = (bool) $form_state->getValue('repair_remove_missing_files');
+    if ($selected === []) {
+      $this->messenger()->addWarning($this->t('Select at least one album to repair.'));
+      return;
+    }
+    $stats = $checker->repair($selected, $remove_missing);
+    $this->messenger()->addStatus(
+      $this->t('Removed @total reference(s) in @albums album(s): @broken broken reference(s), @missing reference(s) to media with missing file(s).', [
+        '@total' => $stats['total'],
+        '@albums' => $stats['albums'],
+        '@broken' => $stats['broken'],
+        '@missing' => $stats['missing'],
+      ])
+    );
+    \Drupal::logger('media_album_av')->warning(
+      'Repaired album references (Maintenance): total=@total broken=@broken missing=@missing albums=@albums',
+      [
+        '@total' => $stats['total'],
+        '@broken' => $stats['broken'],
+        '@missing' => $stats['missing'],
+        '@albums' => $stats['albums'],
+      ]
+    );
+    // The displayed report is now stale: drop it and go back to the
+    // selection step so a fresh check can be run.
+    \Drupal::service('tempstore.private')->get('media_album_av')->delete('check_results');
+    $form_state->set('media_album_av_check_results', NULL);
+    $form_state->setRebuild(TRUE);
   }
 
   /**

@@ -16,17 +16,11 @@ media_album_av.create_album:
   base_route: media_album_av.dashboard
   weight: -4
 
-media_album_av.repair_references:
-  route_name: media_album_av.repair_references
-  title: 'Repair'
-  base_route: media_album_av.dashboard
-  weight: -3
-
 media_album_av.check_albums:
   route_name: media_album_av.check_albums
-  title: 'Check References'
+  title: 'Maintenance'
   base_route: media_album_av.dashboard
-  weight: -2
+  weight: -3
 
 media_album_av.migrate_storage:
   route_name: media_album_av.migrate_storage

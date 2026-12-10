@@ -60,7 +60,7 @@ media_album_av.check_albums:
   path: '/admin/content/media-album-av/check'
   defaults:
     _form: '\Drupal\media_album_av\Form\MediaAlbumAvCheckForm'
-    _title: 'Media Album AV – Check References'
+    _title: 'Media Album AV – Maintenance'
   requirements:
     _permission: 'media_album_av.administer_settings'
 media_album_av.videos:

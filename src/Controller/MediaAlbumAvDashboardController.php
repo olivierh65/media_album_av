@@ -210,16 +210,10 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'description' => $this->t('Create a new media album.'),
         'icon' => 'plus',
       ],
-      'repair' => [
-        'route' => 'media_album_av.repair_references',
-        'title' => $this->t('Repair'),
-        'description' => $this->t('Check and repair broken media references.'),
-        'icon' => 'wrench',
-      ],
-      'check' => [
+      'maintenance' => [
         'route' => 'media_album_av.check_albums',
-        'title' => $this->t('Check References'),
-        'description' => $this->t('Check media album references and file status.'),
+        'title' => $this->t('Maintenance'),
+        'description' => $this->t('Check media album references and file status (including videos), and repair broken references.'),
         'icon' => 'check',
       ],
       'migrate' => [

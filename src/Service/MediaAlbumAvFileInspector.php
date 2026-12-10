@@ -148,6 +148,7 @@ class MediaAlbumAvFileInspector {
         $files[] = [
           'fid' => $fid,
           'filename' => 'Missing file',
+          'mime' => '',
           'uri' => '',
           'size' => 'N/A',
           'size_bytes' => 0,
@@ -162,6 +163,7 @@ class MediaAlbumAvFileInspector {
       $files[] = [
         'fid' => $file->id(),
         'filename' => $file->getFilename(),
+        'mime' => $file->getMimeType(),
         'uri' => $uri,
         'size' => $this->formatBytes($file_status['size']),
         'size_bytes' => $file_status['size'],

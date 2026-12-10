@@ -1289,12 +1289,14 @@ function media_album_av_update_10314(): string {
     $bundles = array_values(array_unique($bundles));
     foreach ($bundles as $bundle) {
       $form_display = EntityFormDisplay::load("media.{$bundle}.default");
-      if ($form_display && $form_display->hasComponent($field_name)) {
+      // EntityDisplay has no hasComponent() method: getComponent()
+      // returns NULL when the component is absent.
+      if ($form_display && $form_display->getComponent($field_name) !== NULL) {
         $form_display->removeComponent($field_name);
         $form_display->save();
       }
       $view_display = EntityViewDisplay::load("media.{$bundle}.default");
-      if ($view_display && $view_display->hasComponent($field_name)) {
+      if ($view_display && $view_display->getComponent($field_name) !== NULL) {
         $view_display->removeComponent($field_name);
         $view_display->save();
       }

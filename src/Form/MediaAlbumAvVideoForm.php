@@ -79,6 +79,13 @@ class MediaAlbumAvVideoForm extends FormBase {
     ];
     $album_nid = (int) (\Drupal::request()->query->get('album') ?? 0);
     if ($album_nid > 0) {
+      // Carried through the POST (the query string is not preserved by
+      // the form action) so submit handlers — Rescan in particular —
+      // stay scoped to this album.
+      $form['album_filter_nid'] = [
+        '#type' => 'hidden',
+        '#default_value' => $album_nid,
+      ];
       try {
         $album = $this->entityTypeManager->getStorage('node')->load($album_nid);
         // SEC-10 : ne pas divulguer le titre d'un album non accessible.
@@ -150,7 +157,9 @@ class MediaAlbumAvVideoForm extends FormBase {
     ];
     $form['actions']['rescan'] = [
       '#type' => 'submit',
-      '#value' => $this->t('Rescan all (tout re-vérifier)'),
+      '#value' => $album_nid > 0
+        ? $this->t('Rescan (cet album uniquement)')
+        : $this->t('Rescan all (tout re-vérifier)'),
       '#submit' => [[$this, 'submitRescan']],
     ];
     $form['actions']['delete'] = [
@@ -639,9 +648,13 @@ class MediaAlbumAvVideoForm extends FormBase {
   }
 
   /**
-   * Rescan all : re-vérifie TOUTES les vidéos (batch, sans modification).
+   * Rescan : re-vérifie les vidéos (batch, sans modification).
    *
-   * Met à jour le flag "vérifié" des médias conformes et re-scanne la liste.
+   * Portée : toutes les vidéos, sauf si le formulaire est filtré sur un
+   * album (?album=NID, ex. entrée depuis le menu d'un album) — dans ce
+   * cas le scan est limité aux médias de cet album, dont la liste est
+   * déjà connue. Met à jour le flag "vérifié" des médias conformes et
+   * re-scanne la liste.
    */
   public function submitRescan(array &$form, FormStateInterface $form_state) {
     $storage = $this->entityTypeManager->getStorage('file');
@@ -650,8 +663,22 @@ class MediaAlbumAvVideoForm extends FormBase {
       ->condition('filemime', static::videoMimeTypes(), 'IN')
       ->sort('fid')
       ->execute();
+
+    // Album filter: carried by the hidden field (the POST does not keep
+    // the ?album= query string), with the request query as fallback.
+    $album_nid = (int) ($form_state->getValue('album_filter_nid') ?? 0);
+    if ($album_nid <= 0) {
+      $album_nid = (int) (\Drupal::request()->query->get('album') ?? 0);
+    }
+    if ($album_nid > 0) {
+      $album_fids = $this->findFileIdsByAlbum($album_nid);
+      $fids = array_values(array_intersect(array_map('intval', $fids), array_map('intval', array_keys($album_fids))));
+    }
+
     if (empty($fids)) {
-      $this->messenger()->addWarning($this->t('Aucune vidéo à vérifier.'));
+      $this->messenger()->addWarning($album_nid > 0
+        ? $this->t('Aucune vidéo à vérifier dans cet album.')
+        : $this->t('Aucune vidéo à vérifier.'));
       return;
     }
     $operations = [];
@@ -670,6 +697,10 @@ class MediaAlbumAvVideoForm extends FormBase {
       'finished' => [static::class, 'batchRescanFinished'],
       'file' => str_replace(\Drupal::root() . '/', '', __FILE__),
     ];
+    if ($album_nid > 0) {
+      // Return to the album-filtered list after the batch.
+      $batch['destination'] = \Drupal\Core\Url::fromRoute('media_album_av.videos', [], ['query' => ['album' => $album_nid]])->toString();
+    }
     batch_set($batch);
     $batch_ref = &batch_get();
     $last = count($batch_ref['sets']) - 1;

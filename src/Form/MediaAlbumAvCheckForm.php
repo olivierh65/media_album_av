@@ -86,7 +86,7 @@ class MediaAlbumAvCheckForm extends FormBase {
         'storage_config' => $this->t('Album storage configuration (storage location, derivatives storage)'),
         'videos' => $this->t('Videos (not yet verified: may be unreadable in the browser — codec/faststart; correction is proposed in the results, via the Videos tool)'),
       ],
-      '#default_value' => ['references', 'files', 'storage_config'],
+      '#default_value' => ['references', 'files', 'storage_config', 'videos'],
     ];
 
     $form['actions'] = ['#type' => 'actions'];
@@ -122,9 +122,15 @@ class MediaAlbumAvCheckForm extends FormBase {
       'missing_media' => 0,
       'no_file' => 0,
       'missing_files' => 0,
+      'files_checked' => 0,
       'videos_unchecked' => 0,
+      'videos_total' => 0,
+      'videos_ok' => 0,
+      'videos_probed_bad' => 0,
+      'videos_unprobed' => 0,
     ];
     $anomalies = [];
+    $video_rows = [];
     // Albums with reference/file anomalies: candidates for the repair
     // section below (same scope as MediaAlbumAvIntegrityChecker::repair()).
     $repairable = [];
@@ -173,6 +179,7 @@ class MediaAlbumAvCheckForm extends FormBase {
         }
 
         foreach ($media_info['files'] as $file_info) {
+          $totals['files_checked']++;
           if ($file_info['exists']) {
             continue;
           }
@@ -196,22 +203,56 @@ class MediaAlbumAvCheckForm extends FormBase {
           ];
         }
 
-        // Video check: a video never verified by the Videos tool rescan
-        // may be unreadable in the browser (codec, missing faststart).
-        // Propose the correction there, filtered on this album.
+        // Video check: status from the last persisted ffprobe diagnostic
+        // (codec/faststart/browser readability, written by the Videos
+        // tool rescan/corrections). Every video is listed in the Videos
+        // section below; unverified or non-compliant ones also appear in
+        // the anomalies with a correction link to the Videos tool.
         $video_info = $media_info['video'] ?? NULL;
-        if (!empty($video_info['is_video']) && empty($video_info['checked'])) {
-          $totals['videos_unchecked']++;
+        if (!empty($video_info['is_video'])) {
+          $totals['videos_total']++;
+          $probed = !empty($video_info['probed']);
+          $probe_ok = $probed && !empty($video_info['readable']) && !empty($video_info['faststart']);
+          if ($probe_ok) {
+            $totals['videos_ok']++;
+          }
+          elseif ($probed) {
+            $totals['videos_probed_bad']++;
+          }
+          else {
+            $totals['videos_unprobed']++;
+          }
           $videos_url = \Drupal\Core\Url::fromRoute('media_album_av.videos', [], ['query' => ['album' => $nid]])->toString();
-          $video_file = Html::escape($video_info['filename'] ?: $media_info['media_name']);
-          $anomalies[] = [
-            'album' => $album_label,
-            'delta' => $media_info['delta'],
-            'media_id' => $media_info['media_id'],
-            'media_name' => ['data' => ['#markup' => '🎬 ' . $media_name]],
-            'problem' => $this->t('Video not verified (possibly unreadable)'),
-            'file' => ['data' => ['#markup' => $video_file . '<br><a href="' . Html::escape($videos_url) . '">' . $this->t('Diagnose / fix in the Videos tool (album @nid)', ['@nid' => $nid]) . '</a>']],
+          $fix_link = '<a href="' . Html::escape($videos_url) . '">' . $this->t('Videos tool (album @nid)', ['@nid' => $nid]) . '</a>';
+          $mark = static fn($value) => $value === NULL ? '—' : ($value ? '✅' : '❌');
+          $video_rows[] = [
+            'album' => $album_data['title'],
+            'media' => ['data' => ['#markup' => $media_name . ' <small>(mid ' . (int) $media_info['media_id'] . ')</small>']],
+            // Cells containing HTML (fid in <small>, correction link) must
+            // use #markup, otherwise the table escapes the tags literally.
+            'file' => ['data' => ['#markup' => Html::escape($video_info['filename'] ?: '-') . (!empty($video_info['fid']) ? ' <small>(fid ' . (int) $video_info['fid'] . ')</small>' : '')]],
+            'codec' => Html::escape($video_info['codec'] ?? '') ?: '—',
+            'faststart' => $mark($video_info['faststart'] ?? NULL),
+            'readable' => $mark($video_info['readable'] ?? NULL),
+            'status' => ['data' => ['#markup' => $probe_ok
+              ? '✅ ' . $this->t('Compliant')
+              : ($probed
+                ? '❌ ' . $this->t('To fix') . ' — ' . $fix_link
+                : '⚠️ ' . $this->t('Not probed yet (rescan required)') . ' — ' . $fix_link)]],
           ];
+          if (!$probe_ok) {
+            $totals['videos_unchecked']++;
+            $anomalies[] = [
+              'album' => $album_label,
+              'delta' => $media_info['delta'],
+              'media_id' => $media_info['media_id'],
+              'media_name' => ['data' => ['#markup' => '🎬 ' . $media_name]],
+              'problem' => $probed
+                ? $this->t('Video not readable / not faststart (codec: @codec)', ['@codec' => $video_info['codec'] ?: '—'])
+                : $this->t('Video not verified (possibly unreadable)'),
+              'file' => ['data' => ['#markup' => Html::escape($video_info['filename'] ?: $media_info['media_name']) . '<br>' . $fix_link]],
+            ];
+          }
         }
       }
     }
@@ -228,7 +269,7 @@ class MediaAlbumAvCheckForm extends FormBase {
       . '</p>';
     if (in_array('videos', $selected, TRUE)) {
       $summary .= '<p class="media-album-av-summary' . ($totals['videos_unchecked'] ? ' has-issues' : '') . '">'
-        . $this->t('@count video(s) not verified yet (see anomalies: correction via the Videos tool).', ['@count' => $totals['videos_unchecked']])
+        . $this->t('@count video(s) to fix or not verified yet (see Videos section below).', ['@count' => $totals['videos_unchecked']])
         . '</p>';
     }
 
@@ -244,8 +285,68 @@ class MediaAlbumAvCheckForm extends FormBase {
     }
 
     $form['intro'] = [
-      '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. Broken references can be repaired from the Repair section; unverified videos link to the Videos tool for correction. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
+      '#markup' => '<p>' . $this->t('Anomalies are grouped in the section below. Broken references can be repaired from the Repair section; videos are detailed in the Videos section (codec, faststart, readability) with corrections via the Videos tool. The full list of media album references is available further down; hover a name to see its full path.') . '</p>' . $summary,
     ];
+
+    // Verified-points summary: every selected check with its counts, so
+    // the report shows what was actually verified — not only anomalies.
+    $verified_rows = [];
+    if (in_array('references', $selected, TRUE)) {
+      $verified_rows[] = [
+        $totals['missing_media'] ? '⚠️' : '✅',
+        $this->t('Media references'),
+        $totals['media'],
+        $totals['media'] - $totals['missing_media'],
+        $totals['missing_media'],
+      ];
+    }
+    if (in_array('files', $selected, TRUE)) {
+      $verified_rows[] = [
+        ($totals['missing_files'] || $totals['no_file']) ? '⚠️' : '✅',
+        $this->t('Source files'),
+        $totals['files_checked'],
+        $totals['files_checked'] - $totals['missing_files'],
+        $totals['missing_files'] + $totals['no_file'],
+      ];
+    }
+    if (in_array('storage_config', $selected, TRUE)) {
+      $verified_rows[] = [
+        $storage_issues ? '⚠️' : '✅',
+        $this->t('Storage configuration'),
+        count($albums),
+        count($albums) - count($storage_issues),
+        count($storage_issues),
+      ];
+    }
+    if (in_array('videos', $selected, TRUE)) {
+      $verified_rows[] = [
+        $totals['videos_unchecked'] ? '⚠️' : '✅',
+        $this->t('Videos (codec / faststart / readability)'),
+        $totals['videos_total'],
+        $totals['videos_ok'],
+        $totals['videos_total'] - $totals['videos_ok'],
+      ];
+    }
+    if ($verified_rows !== []) {
+      $form['verified_points'] = [
+        '#type' => 'details',
+        '#title' => $this->t('Verified points (@count)', ['@count' => count($verified_rows)]),
+        '#open' => TRUE,
+        '#attributes' => ['class' => ['media-album-av-verified-points']],
+      ];
+      $form['verified_points']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'status' => '',
+          'point' => $this->t('Checked point'),
+          'checked' => $this->t('Checked'),
+          'compliant' => $this->t('Compliant'),
+          'anomalies' => $this->t('Anomalies'),
+        ],
+        '#rows' => $verified_rows,
+        '#attributes' => ['class' => ['media-album-av-check-table', 'media-album-av-verified-points-table']],
+      ];
+    }
 
     $anomaly_count = count($anomalies);
     $form['anomalies'] = [
@@ -280,6 +381,44 @@ class MediaAlbumAvCheckForm extends FormBase {
       $form['anomalies']['status'] = [
         '#markup' => '<p class="media-album-av-summary"><strong>✅ '
         . $this->t('No anomaly detected.') . '</strong></p>',
+      ];
+    }
+
+    // Videos section: every checked video with its last known diagnostic
+    // (codec, faststart, browser readability from the Videos tool rescan).
+    if (in_array('videos', $selected, TRUE) && $video_rows !== []) {
+      $form['videos'] = [
+        '#type' => 'details',
+        '#title' => $this->t('Videos (@total: @ok compliant, @bad to fix, @unprobed not probed yet)', [
+          '@total' => $totals['videos_total'],
+          '@ok' => $totals['videos_ok'],
+          '@bad' => $totals['videos_probed_bad'],
+          '@unprobed' => $totals['videos_unprobed'],
+        ]),
+        '#open' => $totals['videos_unchecked'] > 0,
+        '#attributes' => [
+          'class' => array_merge(
+            ['media-album-av-videos'],
+            $totals['videos_unchecked'] ? ['has-issues'] : []
+          ),
+        ],
+      ];
+      $form['videos']['table'] = [
+        '#type' => 'table',
+        '#header' => [
+          'album' => $this->t('Album'),
+          'media' => $this->t('Media'),
+          'file' => $this->t('File'),
+          'codec' => $this->t('Codec'),
+          'faststart' => $this->t('Faststart'),
+          'readable' => $this->t('Browser readable'),
+          'status' => $this->t('Status'),
+        ],
+        '#rows' => $video_rows,
+        '#attributes' => ['class' => ['media-album-av-check-table', 'media-album-av-videos-table']],
+      ];
+      $form['videos']['help'] = [
+        '#markup' => '<p>' . $this->t('Codec/faststart/readability come from the last Videos tool rescan (ffprobe) or correction. Videos never probed show “—”: run “Rescan all” in the Videos tool to establish their status, then remux/transcode the ones to fix.') . '</p>',
       ];
     }
 

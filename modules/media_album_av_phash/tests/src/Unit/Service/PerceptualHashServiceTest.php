@@ -70,6 +70,63 @@ class PerceptualHashServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::clusterIdsBySimilarity
+   */
+  public function testClusterIdsBySimilarity(): void {
+    $service = $this->createService();
+    $hashes = [
+      1 => '0000000000000000',
+      2 => 'ffffffffffffffff',
+      3 => '0000000000000001',
+      4 => 'fffffffffffffffe',
+      5 => NULL,
+      6 => '5555555555555555',
+    ];
+    $clusters = $service->clusterIdsBySimilarity($hashes, [1, 2, 3, 4, 5, 6], 10);
+    // Two pairs (distance 1) numbered by first appearance; 5 has no hash,
+    // 6 is unique: neither is clustered.
+    $this->assertSame([
+      ['number' => 1, 'ids' => [1, 3]],
+      ['number' => 2, 'ids' => [2, 4]],
+    ], $clusters);
+  }
+
+  /**
+   * @covers ::clusterIdsBySimilarity
+   */
+  public function testClusterIdsBySimilarityChainsAndThreshold(): void {
+    $service = $this->createService();
+    // 1~2 (1 bit), 2~3 (1 bit) but 1~3 (2 bits): threshold 1 still chains
+    // them into one cluster; threshold 0 only keeps exact duplicates.
+    $hashes = [
+      1 => '0000000000000000',
+      2 => '8000000000000000',
+      3 => 'c000000000000000',
+    ];
+    $this->assertSame([['number' => 1, 'ids' => [1, 2, 3]]], $service->clusterIdsBySimilarity($hashes, [1, 2, 3], 1));
+    $this->assertSame([], $service->clusterIdsBySimilarity($hashes, [1, 2, 3], 0));
+  }
+
+  /**
+   * @covers ::findSimilarIds
+   */
+  public function testFindSimilarIds(): void {
+    $service = $this->createService();
+    $hashes = [
+      1 => '0000000000000000',
+      2 => 'ffffffffffffffff',
+      3 => '0000000000000003',
+      4 => '0000000000000001',
+      5 => NULL,
+    ];
+    // Sorted by distance (1 before 2), target excluded, NULL ignored.
+    $this->assertSame([4 => 1, 3 => 2], $service->findSimilarIds($hashes, 1, 10));
+    $this->assertSame([], $service->findSimilarIds($hashes, 1, 0));
+    $this->assertSame([], $service->findSimilarIds($hashes, 5, 10), 'Target without hash yields nothing.');
+    $this->assertSame([3 => 62, 4 => 63, 1 => 64], $service->findSimilarIds($hashes, 2, 64));
+  }
+
+  /**
    * @covers ::hashLocalFile
    */
   public function testHashLocalFile(): void {

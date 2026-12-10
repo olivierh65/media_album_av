@@ -68,7 +68,7 @@ function media_album_av_phash_create_field() {
       'entity_type' => 'media',
       'bundle' => $bundle,
       'label' => t('Empreinte perceptuelle'),
-      'description' => t('Empreinte perceptuelle (pHash, 16 caractères hex) calculée depuis le dérivé medium. Utilisée pour le tri visuel et la détection de quasi-doublons. Ne pas éditer manuellement.'),
+      'description' => t('Empreinte perceptuelle (pHash, 16 caractères hex) calculée depuis le dérivé medium. Utilisée pour la détection de quasi-doublons et la mise en évidence des images similaires dans la light table. Ne pas éditer manuellement.'),
       'required' => FALSE,
       'settings' => ['max_length' => 16],
     ])->save();

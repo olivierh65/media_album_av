@@ -64,6 +64,7 @@ class HighlightSimilarMediaAction extends BaseAlbumAction {
       'threshold' => PerceptualHashService::DEFAULT_SIMILARITY_THRESHOLD,
       'compute_missing' => TRUE,
       'album_id' => NULL,
+      'scope_term_id' => NULL,
     ] + parent::defaultConfiguration();
   }
 
@@ -114,11 +115,14 @@ class HighlightSimilarMediaAction extends BaseAlbumAction {
    */
   public function executeMultiple(array $data) {
     $album_id = (int) ($this->configuration['album_id'] ?? $data['album_id'] ?? 0);
+    if ($album_id < 0) {
+      $album_id = 0;
+    }
     if (!$album_id) {
       // Fallback: album carried by the selected items (light table).
       $items = $data['selected_items'] ?? $this->configuration['selected_items'] ?? [];
       foreach ((array) $items as $item) {
-        if (is_array($item) && !empty($item['nid'])) {
+        if (is_array($item) && !empty($item['nid']) && (int) $item['nid'] > 0) {
           $album_id = (int) $item['nid'];
           break;
         }
@@ -135,13 +139,45 @@ class HighlightSimilarMediaAction extends BaseAlbumAction {
 
     $threshold = $this->resolveThreshold($this->configuration['threshold'] ?? NULL);
     $compute_missing = (bool) ($this->configuration['compute_missing'] ?? TRUE);
+    \Drupal::logger('media_album_av_phash')->debug('HighlightSimilar executeMultiple: album=@album scope=@scope threshold=@threshold compute_missing=@compute entities=@entities', [
+      '@album' => $album_id ?: 0,
+      '@scope' => $album_id ? 'album' : 'library',
+      '@threshold' => $threshold,
+      '@compute' => $compute_missing ? '1' : '0',
+      '@entities' => isset($data['entities']) && is_array($data['entities']) ? count($data['entities']) : 0,
+    ]);
 
     if (!$album_id) {
+      // No album context (e.g. media_drop deposits not yet sent to an
+      // album): fall back to library-wide clustering from stored
+      // fingerprints. Missing fingerprints are reported, not computed
+      // synchronously for the whole library (batch/queue fill them).
+      $scope_term_id = (int) ($this->configuration['scope_term_id'] ?? 0);
+      $summary = $this->hashService()->clusterLibrarySimilarities($threshold, $scope_term_id > 0 ? $scope_term_id : NULL);
+      \Drupal::logger('media_album_av_phash')->debug('HighlightSimilar library result: clusters=@clusters grouped=@grouped with_hash=@with total=@total missing=@missing', [
+        '@clusters' => count($summary['clusters']),
+        '@grouped' => $summary['grouped'],
+        '@with' => $summary['with_hash'],
+        '@total' => $summary['total'],
+        '@missing' => $summary['missing'],
+      ]);
+      $clusters = array_map(static fn(array $cluster): array => [
+        'number' => (int) $cluster['number'],
+        'media_ids' => array_map('intval', $cluster['ids']),
+      ], $summary['clusters']);
+      $message = $this->t('@msg', ['@msg' => $summary['message']]);
+      if ($summary['missing'] > 0) {
+        $message .= ' (' . $this->t('@with_hash of @total image medias have a fingerprint.', [
+          '@with_hash' => $summary['with_hash'],
+          '@total' => $summary['total'],
+        ]) . ')';
+      }
       return [
-        'status' => 'error',
-        'response' => [new MessageCommand($this->t('No album could be determined from the selection.'), NULL, ['type' => 'error'])],
+        'status' => 'success',
+        'response' => [new MessageCommand($message, NULL, ['type' => 'status'])],
         'phash_album_id' => 0,
-        'phash_clusters' => [],
+        'phash_clusters' => $clusters,
+        'phash_message' => (string) $message,
       ];
     }
 
@@ -156,6 +192,13 @@ class HighlightSimilarMediaAction extends BaseAlbumAction {
     }
 
     $summary = $this->hashService()->highlightNodeSimilarities($album, $threshold, $compute_missing);
+    \Drupal::logger('media_album_av_phash')->debug('HighlightSimilar album result: album=@album clusters=@clusters grouped=@grouped computed=@computed missing=@missing', [
+      '@album' => $album_id,
+      '@clusters' => count($summary['clusters'] ?? []),
+      '@grouped' => $summary['grouped'] ?? 0,
+      '@computed' => $summary['computed'] ?? 0,
+      '@missing' => $summary['missing'] ?? 0,
+    ]);
     if (!$summary['success']) {
       return [
         'status' => 'error',

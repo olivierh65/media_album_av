@@ -1,13 +1,6 @@
 media_album_av_phash.batch:
   title: 'Empreintes perceptuelles'
   parent: 'system.admin_content'
-  description: "Calculer les empreintes perceptuelles (pHash) des médias image pour le tri visuel."
+  description: "Calculer les empreintes perceptuelles (pHash) des médias image, pour mettre en évidence les images similaires dans la light table."
   route_name: media_album_av_phash.batch
   weight: 25
-
-media_album_av_phash.reorder:
-  title: 'Réordonner par similarité'
-  parent: 'system.admin_content'
-  description: "Réordonner les médias d'un album par similarité visuelle (chaîne plus-proche-voisin)."
-  route_name: media_album_av_phash.reorder
-  weight: 26

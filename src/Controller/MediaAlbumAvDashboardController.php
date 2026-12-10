@@ -264,20 +264,16 @@ class MediaAlbumAvDashboardController extends ControllerBase {
       ],
     ];
 
-    // Le sous-module media_album_av_phash est optionnel : n'ajouter les
-    // actions d'empreintes perceptuelles que s'il est activé (sinon les
-    // routes n'existent pas et l'URL tomberait sur '#').
+    // Le sous-module media_album_av_phash est optionnel : n'ajouter l'action
+    // d'empreintes perceptuelles que s'il est activé (sinon la route
+    // n'existe pas et l'URL tomberait sur '#'). La détection des images
+    // similaires se fait dans la light table (action globale album et
+    // action par image), pas par réordonnancement depuis le dashboard.
     if ($this->moduleHandler()->moduleExists('media_album_av_phash')) {
       $actions['perceptual_hash'] = [
         'route' => 'media_album_av_phash.batch',
         'title' => $this->t('Empreintes perceptuelles'),
-        'description' => $this->t('Calculer les empreintes perceptuelles (pHash) des images pour le tri visuel.'),
-        'icon' => 'fingerprint',
-      ];
-      $actions['perceptual_reorder'] = [
-        'route' => 'media_album_av_phash.reorder',
-        'title' => $this->t('Réordonner par similarité'),
-        'description' => $this->t('Réordonner un album par similarité visuelle (chaîne plus-proche-voisin).'),
+        'description' => $this->t('Calculer les empreintes perceptuelles (pHash) des images, pour mettre en évidence les images similaires dans la light table.'),
         'icon' => 'fingerprint',
       ];
     }

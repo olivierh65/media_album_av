@@ -36,6 +36,12 @@ class PerceptualHashService {
   const HASH_STYLE = 'medium';
 
   /**
+   * Default maximum Hamming distance (out of 64 bits) for two images to be
+   * considered visually similar (near-duplicates / burst shots).
+   */
+  const DEFAULT_SIMILARITY_THRESHOLD = 10;
+
+  /**
    * Bit counts for nibble XOR values (0-15).
    */
   const POPCOUNT = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
@@ -323,6 +329,10 @@ class PerceptualHashService {
   /**
    * Orders ids by visual similarity (greedy nearest-neighbour chain).
    *
+   * @deprecated Replaced by clusterIdsBySimilarity() for the light table
+   *   highlighting (similar images are marked, not reordered). Kept for
+   *   backward compatibility only.
+   *
    * Starts from the first id of the initial order that has a fingerprint,
    * then repeatedly appends the still-unused fingerprint closest to the
    * last one (Hamming distance; ties keep the initial order). Ids without
@@ -377,7 +387,310 @@ class PerceptualHashService {
   }
 
   /**
+   * Groups ids into clusters of visually similar images.
+   *
+   * Two ids are linked when the Hamming distance between their fingerprints
+   * does not exceed $threshold; clusters are the connected components of
+   * that graph (union-find), so a chain A~B~C forms one cluster even when
+   * A and C are slightly further apart — the expected behaviour for burst
+   * shots. Only clusters of at least two ids are returned, numbered from 1
+   * in order of first appearance in $initial_order; ids inside a cluster
+   * keep that order. Ids without a fingerprint are never clustered.
+   *
+   * This is the highlighting primitive used by the light table: unlike
+   * orderIdsBySimilarity() it never changes the album order, it only tells
+   * the caller which medias should receive the same visual mark (same
+   * frame colour / same cluster number).
+   *
+   * @param array $hashes
+   *   Map of id => hex fingerprint (or NULL/empty when unknown).
+   * @param array $initial_order
+   *   Ids in their current (display) order.
+   * @param int $threshold
+   *   Maximum Hamming distance for a similarity link (clamped to 0..64).
+   *
+   * @return array
+   *   List of ['number' => int, 'ids' => int[]] clusters.
+   */
+  public function clusterIdsBySimilarity(array $hashes, array $initial_order, int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD): array {
+    $threshold = max(0, min(64, $threshold));
+    $order = array_values(array_unique(array_merge($initial_order, array_keys($hashes))));
+    $hashed = [];
+    foreach ($order as $id) {
+      $hash = $hashes[$id] ?? NULL;
+      if (is_string($hash) && $hash !== '') {
+        $hashed[$id] = strtolower($hash);
+      }
+    }
+    if (count($hashed) < 2) {
+      return [];
+    }
+    // Union-find over the hashed ids.
+    $parent = [];
+    foreach (array_keys($hashed) as $id) {
+      $parent[$id] = $id;
+    }
+    $find = static function ($id) use (&$parent, &$find) {
+      while ($parent[$id] !== $id) {
+        $parent[$id] = $parent[$parent[$id]];
+        $id = $parent[$id];
+      }
+      return $id;
+    };
+    $ids = array_keys($hashed);
+    $count = count($ids);
+    for ($i = 0; $i < $count; $i++) {
+      for ($j = $i + 1; $j < $count; $j++) {
+        if (self::hammingDistanceHex($hashed[$ids[$i]], $hashed[$ids[$j]]) <= $threshold) {
+          $root_i = $find($ids[$i]);
+          $root_j = $find($ids[$j]);
+          if ($root_i !== $root_j) {
+            $parent[$root_j] = $root_i;
+          }
+        }
+      }
+    }
+    $groups = [];
+    foreach ($order as $id) {
+      if (isset($hashed[$id])) {
+        $groups[$find($id)][] = $id;
+      }
+    }
+    $clusters = [];
+    foreach ($groups as $group_ids) {
+      if (count($group_ids) >= 2) {
+        $clusters[] = [
+          'number' => count($clusters) + 1,
+          'ids' => array_values($group_ids),
+        ];
+      }
+    }
+    return $clusters;
+  }
+
+  /**
+   * Finds the ids most similar to one target id.
+   *
+   * @param array $hashes
+   *   Map of id => hex fingerprint (or NULL/empty when unknown). Its key
+   *   order is used to break distance ties.
+   * @param int $target_id
+   *   Id to search similar images for (excluded from the result).
+   * @param int $threshold
+   *   Maximum Hamming distance (clamped to 0..64).
+   *
+   * @return array
+   *   Map of id => Hamming distance to the target, sorted by distance
+   *   ascending then by $hashes key order. Empty when the target has no
+   *   fingerprint or no other id is within the threshold.
+   */
+  public function findSimilarIds(array $hashes, int $target_id, int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD): array {
+    $threshold = max(0, min(64, $threshold));
+    $target_hash = $hashes[$target_id] ?? NULL;
+    if (!is_string($target_hash) || $target_hash === '') {
+      return [];
+    }
+    $position = [];
+    $result = [];
+    foreach (array_keys($hashes) as $index => $id) {
+      $position[$id] = $index;
+      if ((int) $id === $target_id) {
+        continue;
+      }
+      $hash = $hashes[$id] ?? NULL;
+      if (!is_string($hash) || $hash === '') {
+        continue;
+      }
+      $distance = self::hammingDistanceHex(strtolower($target_hash), strtolower($hash));
+      if ($distance <= $threshold) {
+        $result[$id] = $distance;
+      }
+    }
+    uksort($result, static function ($a, $b) use ($result, $position) {
+      return ($result[$a] <=> $result[$b]) ?: (($position[$a] ?? 0) <=> ($position[$b] ?? 0));
+    });
+    return $result;
+  }
+
+  /**
+   * Loads the media ids of an album node together with their fingerprints.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node.
+   * @param bool $compute_missing
+   *   Compute (and store) fingerprints for medias that have none yet.
+   *
+   * @return array
+   *   'field' (string|null), 'ids' (int[], display order), 'hashes'
+   *   (id => ?string), 'computed' (int) and 'missing' (int, still without
+   *   fingerprint after this run).
+   */
+  protected function loadNodeMediaHashes(NodeInterface $node, bool $compute_missing): array {
+    $data = [
+      'field' => $this->findMediaReferenceField($node),
+      'ids' => [],
+      'hashes' => [],
+      'computed' => 0,
+      'missing' => 0,
+    ];
+    if ($data['field'] === NULL) {
+      return $data;
+    }
+    foreach ($node->get($data['field'])->getValue() as $item) {
+      if (!empty($item['target_id'])) {
+        $data['ids'][] = (int) $item['target_id'];
+      }
+    }
+    if ($data['ids'] === []) {
+      return $data;
+    }
+    $medias = $this->entityTypeManager->getStorage('media')->loadMultiple($data['ids']);
+    foreach ($data['ids'] as $mid) {
+      $hash = isset($medias[$mid]) ? $this->getMediaHash($medias[$mid]) : NULL;
+      if ($hash === NULL && $compute_missing && isset($medias[$mid])) {
+        $hash = $this->computeAndStore($medias[$mid], TRUE, FALSE);
+        if ($hash !== NULL) {
+          $data['computed']++;
+        }
+      }
+      $data['hashes'][$mid] = $hash;
+      if ($hash === NULL) {
+        $data['missing']++;
+      }
+    }
+    return $data;
+  }
+
+  /**
+   * Clusters the medias of an album node by visual similarity.
+   *
+   * The album order is never modified: the returned clusters only tell the
+   * caller which medias should be highlighted with the same mark.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node.
+   * @param int $threshold
+   *   Maximum Hamming distance for a similarity link.
+   * @param bool $compute_missing
+   *   Compute (and store) fingerprints for medias that have none yet.
+   *
+   * @return array
+   *   Summary: success, total, computed, missing, threshold, clusters
+   *   (see clusterIdsBySimilarity()), grouped (number of medias in a
+   *   cluster), message.
+   */
+  public function highlightNodeSimilarities(NodeInterface $node, int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD, bool $compute_missing = TRUE): array {
+    $threshold = max(0, min(64, $threshold));
+    $summary = [
+      'success' => FALSE,
+      'total' => 0,
+      'computed' => 0,
+      'missing' => 0,
+      'threshold' => $threshold,
+      'clusters' => [],
+      'grouped' => 0,
+      'message' => '',
+    ];
+    $data = $this->loadNodeMediaHashes($node, $compute_missing);
+    if ($data['field'] === NULL) {
+      $summary['message'] = 'No media reference field found on this node.';
+      return $summary;
+    }
+    $summary['total'] = count($data['ids']);
+    $summary['computed'] = $data['computed'];
+    $summary['missing'] = $data['missing'];
+    if ($data['ids'] === []) {
+      $summary['success'] = TRUE;
+      $summary['message'] = 'This album contains no media.';
+      return $summary;
+    }
+    $summary['clusters'] = $this->clusterIdsBySimilarity($data['hashes'], $data['ids'], $threshold);
+    foreach ($summary['clusters'] as $cluster) {
+      $summary['grouped'] += count($cluster['ids']);
+    }
+    $summary['success'] = TRUE;
+    $summary['message'] = $summary['clusters'] === []
+      ? 'No similar images found in this album.'
+      : sprintf('%d similar group(s), %d medias concerned.', count($summary['clusters']), $summary['grouped']);
+    return $summary;
+  }
+
+  /**
+   * Finds, inside an album, the medias similar to a given one.
+   *
+   * Returns the cluster containing the target media (with the same
+   * numbering as a whole-album highlighting, so the visual mark is
+   * identical), plus the direct Hamming distance to the target for each
+   * similar media. The album order is never modified.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node.
+   * @param int $target_id
+   *   Media id to search similar images for.
+   * @param int $threshold
+   *   Maximum Hamming distance for a similarity link.
+   * @param bool $compute_missing
+   *   Compute (and store) fingerprints for medias that have none yet.
+   *
+   * @return array
+   *   Summary: success, found (target attached to the album), total,
+   *   computed, missing, threshold, target_id, clusters (at most one,
+   *   the target's), similar (id => distance), message.
+   */
+  public function findSimilarInNode(NodeInterface $node, int $target_id, int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD, bool $compute_missing = TRUE): array {
+    $threshold = max(0, min(64, $threshold));
+    $summary = [
+      'success' => FALSE,
+      'found' => FALSE,
+      'total' => 0,
+      'computed' => 0,
+      'missing' => 0,
+      'threshold' => $threshold,
+      'target_id' => $target_id,
+      'clusters' => [],
+      'similar' => [],
+      'message' => '',
+    ];
+    $data = $this->loadNodeMediaHashes($node, $compute_missing);
+    if ($data['field'] === NULL) {
+      $summary['message'] = 'No media reference field found on this node.';
+      return $summary;
+    }
+    $summary['total'] = count($data['ids']);
+    $summary['computed'] = $data['computed'];
+    $summary['missing'] = $data['missing'];
+    if (!in_array($target_id, $data['ids'], TRUE)) {
+      $summary['message'] = 'Media is not attached to this album.';
+      return $summary;
+    }
+    $summary['found'] = TRUE;
+    $summary['success'] = TRUE;
+    if (($data['hashes'][$target_id] ?? NULL) === NULL) {
+      $summary['message'] = 'This media has no perceptual fingerprint yet (run the batch computation first).';
+      return $summary;
+    }
+    $summary['similar'] = $this->findSimilarIds($data['hashes'], $target_id, $threshold);
+    if ($summary['similar'] === []) {
+      $summary['message'] = 'No image similar to this media in this album.';
+      return $summary;
+    }
+    foreach ($this->clusterIdsBySimilarity($data['hashes'], $data['ids'], $threshold) as $cluster) {
+      if (in_array($target_id, $cluster['ids'], TRUE)) {
+        $summary['clusters'] = [$cluster];
+        break;
+      }
+    }
+    $summary['message'] = sprintf('%d image(s) similar to media %d.', count($summary['similar']), $target_id);
+    return $summary;
+  }
+
+  /**
    * Reorders the medias of an album node by visual similarity.
+   *
+   * @deprecated Replaced by the light table similarity highlighting
+   *   (highlightNodeSimilarities() / findSimilarInNode()), which marks
+   *   similar images without modifying the album order. Kept for
+   *   backward compatibility only.
    *
    * The order is the delta order of the node's media reference field —
    * exactly what the light table drag & drop persists.
@@ -400,46 +713,28 @@ class PerceptualHashService {
       'missing' => 0,
       'message' => '',
     ];
-    $field = $this->findMediaReferenceField($node);
-    if ($field === NULL) {
+    $data = $this->loadNodeMediaHashes($node, $compute_missing);
+    if ($data['field'] === NULL) {
       $summary['message'] = 'No media reference field found on this node.';
       return $summary;
     }
-    $ids = [];
-    foreach ($node->get($field)->getValue() as $item) {
-      if (!empty($item['target_id'])) {
-        $ids[] = (int) $item['target_id'];
-      }
-    }
+    $ids = $data['ids'];
     $summary['total'] = count($ids);
+    $summary['computed'] = $data['computed'];
+    $summary['missing'] = $data['missing'];
     if ($ids === []) {
       $summary['success'] = TRUE;
       $summary['message'] = 'This album contains no media.';
       return $summary;
     }
-    $medias = $this->entityTypeManager->getStorage('media')->loadMultiple($ids);
-    $hashes = [];
-    foreach ($ids as $mid) {
-      $hash = isset($medias[$mid]) ? $this->getMediaHash($medias[$mid]) : NULL;
-      if ($hash === NULL && $compute_missing && isset($medias[$mid])) {
-        $hash = $this->computeAndStore($medias[$mid], TRUE, FALSE);
-        if ($hash !== NULL) {
-          $summary['computed']++;
-        }
-      }
-      $hashes[$mid] = $hash;
-      if ($hash === NULL) {
-        $summary['missing']++;
-      }
-    }
-    $ordered = $this->orderIdsBySimilarity($hashes, $ids);
+    $ordered = $this->orderIdsBySimilarity($data['hashes'], $ids);
     if ($ordered === $ids) {
       $summary['success'] = TRUE;
       $summary['message'] = 'Order unchanged (already sorted by similarity).';
       return $summary;
     }
     $values = array_map(static fn($target_id) => ['target_id' => $target_id], $ordered);
-    $node->set($field, $values);
+    $node->set($data['field'], $values);
     $node->save();
     $summary['success'] = TRUE;
     $summary['changed'] = TRUE;

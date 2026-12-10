@@ -5,11 +5,3 @@ media_album_av_phash.batch:
     _title: 'Empreintes perceptuelles des images'
   requirements:
     _permission: 'administer media_album_av_phash'
-
-media_album_av_phash.reorder:
-  path: '/admin/content/media/perceptual-hash/reorder'
-  defaults:
-    _form: '\Drupal\media_album_av_phash\Form\SimilarityReorderForm'
-    _title: 'Réordonner un album par similarité visuelle'
-  requirements:
-    _permission: 'administer media_album_av_phash'

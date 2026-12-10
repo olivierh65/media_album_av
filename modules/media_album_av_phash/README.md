@@ -1,8 +1,9 @@
 # Media Album AV — Perceptual Hash (sous-module `media_album_av_phash`)
 
-Empreintes perceptuelles (pHash) des médias image, pour faciliter le tri
-visuel dans la light table : détection des quasi-doublons, rafales, et
-réordonnancement d'un album par similarité.
+Empreintes perceptuelles (pHash) des médias image, pour détecter dans la
+light table les images trop proches (quasi-doublons, rafales) : elles sont
+mises en évidence par un cadre coloré et un numéro de groupe commun,
+sans jamais modifier l'ordre de l'album.
 
 ## Activation
 
@@ -45,21 +46,28 @@ jamais depuis l'original (décodage GD d'un 6000×4000 ≈ 0,7 s).
   l’enqueue est rapide, le traitement (génération de dérivés comprise)
   est borné par le temps cron du worker (60 s par passage).
 
-## Tri dans la light table
+## Images similaires dans la light table
 
-Deux modes complémentaires :
+Module `media_album_light_table_style` (option du style « Highlight
+visually similar images », seuil Hamming par défaut 10/64) :
 
-1. **Tri Views « Perceptual hash »** : critère de tri ascendant sur
-   l'empreinte. Les empreintes étant des hexadécimaux de longueur fixe,
-   l'ordre lexicographique = ordre numérique : les images visuellement
-   proches deviennent adjacentes. Coût nul à l'affichage (tri SQL).
-2. **Réordonnancement par similarité** :
-   `/admin/content/media/perceptual-hash/reorder` — pour un album donné,
-   chaîne gloutonne plus-proche-voisin (distance de Hamming entre
-   empreintes) appliquée à l'ordre delta du champ de référence média du
-   nœud : exactement l'ordre que le drag & drop de la light table persiste.
+1. **Action globale album** (« Similar images ») : groupe les médias de
+   l'album en clusters de similarité (distance de Hamming entre
+   empreintes). Chaque cluster reçoit un numéro et une couleur ; les
+   médias du cluster sont encadrés de cette couleur et badgés du numéro,
+   pour repérer les images trop proches et décider laquelle garder.
+2. **Action par image** (bouton « deux cercles » dans le menu de chaque
+   média) : recherche les images similaires à celle-ci dans le même
+   album, avec la même représentation (le numéro est celui que
+   l'action globale attribuerait au cluster).
 
-Les médias sans empreinte sont toujours relégués en fin de liste.
+Les deux actions cliquent à nouveau pour effacer les marques (mise en
+évidence éphémère, dans la page uniquement). Les empreintes manquantes
+sont calculées à la demande (dérivé medium, comme le batch).
+
+Le critère de tri Views « Perceptual hash » reste disponible pour les
+vues qui l'utiliseraient déjà ; il n'est plus proposé depuis le
+dashboard.
 
 ## Notes de charge
 

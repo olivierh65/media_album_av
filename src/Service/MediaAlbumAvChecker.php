@@ -168,7 +168,11 @@ class MediaAlbumAvChecker {
    *
    * @return array|null
    *   ['is_video' => bool, 'checked' => bool, 'fid' => int|null,
-   *   'filename' => string] or NULL when not a video media.
+   *   'filename' => string, 'probed' => bool, 'codec' => string,
+   *   'faststart' => bool|null, 'readable' => bool|null]
+   *   (codec/faststart/readable from the last persisted ffprobe
+   *   diagnostic — see MediaAlbumAvVideoForm::getVideoProbe() — NULL
+   *   when the file was never probed) or NULL when not a video media.
    */
   protected function getVideoInfo($media, array $files): ?array {
     $video_mimes = [
@@ -204,11 +208,22 @@ class MediaAlbumAvChecker {
     if (!$checked && $fid !== NULL) {
       $checked = (bool) \Drupal::state()->get('media_album_av.video_verified.' . $fid, FALSE);
     }
+    // Last persisted ffprobe diagnostic (codec/faststart/readable),
+    // written by the Videos tool rescan/corrections.
+    $probe = NULL;
+    if ($fid !== NULL) {
+      $stored = \Drupal::state()->get('media_album_av.video_probe.' . $fid);
+      $probe = is_array($stored) ? $stored : NULL;
+    }
     return [
       'is_video' => TRUE,
       'checked' => $checked,
       'fid' => $fid,
       'filename' => $filename,
+      'probed' => $probe !== NULL,
+      'codec' => (string) ($probe['video_codec'] ?? ''),
+      'faststart' => $probe !== NULL ? !empty($probe['faststart']) : NULL,
+      'readable' => $probe !== NULL ? !empty($probe['browser_readable']) : NULL,
     ];
   }
 

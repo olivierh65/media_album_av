@@ -310,21 +310,26 @@ class MediaAlbumAvVideoForm extends FormBase {
       // Le vrai diagnostic (codec/faststart) est fait par le batch rescan
       // et persisté via le flag ; après correction (remux/transcode), le
       // batch pose aussi le flag si le résultat est conforme.
+      // Le dernier diagnostic connu (codec/faststart/lisibilité, persisté
+      // au rescan/correction) est réaffiché tel quel quand il existe.
+      $probe = static::getVideoProbe((int) $fid);
+      $readable = $probe !== NULL ? !empty($probe['browser_readable']) : $checked;
+      $faststart = $probe !== NULL ? !empty($probe['faststart']) : $checked;
       $rows[$fid] = [
         'filename' => $file->getFilename(),
         'size_mo' => (int) ($file->getSize() / 1048576),
-        'video_codec' => '',
+        'video_codec' => $probe['video_codec'] ?? '',
         // Un fichier "checked" ne l'est que si le rescan a confirmé probe +
         // lisibilité navigateur + faststart : afficher ces deux colonnes en
         // vert pour rester cohérent avec le ✅ de la colonne Check.
-        'faststart' => $checked,
-        'browser_readable' => $checked,
-        'needs_remux' => !$checked,
-        'needs_transcode' => FALSE,
+        'faststart' => $faststart,
+        'browser_readable' => $readable,
+        'needs_remux' => $probe !== NULL ? ($readable && !$faststart) : !$checked,
+        'needs_transcode' => $probe !== NULL ? !$readable : FALSE,
         'checked' => $checked,
         'mid' => $mid,
         'preview_url' => $preview_url,
-        'pending' => !$checked,
+        'pending' => !$checked && $probe === NULL,
       ];
     }
     return $rows;
@@ -451,6 +456,43 @@ class MediaAlbumAvVideoForm extends FormBase {
     else {
       \Drupal::state()->delete('media_album_av.video_verified.' . $fid);
     }
+  }
+
+  /**
+   * Persists the last ffprobe diagnostic of a file (codec/faststart/readable).
+   *
+   * Read back by scanVideos() and by the Maintenance check report so both
+   * show the video status without re-probing (downloading) on display.
+   *
+   * @param int $fid
+   *   File ID.
+   * @param array $probe
+   *   Result of MediaSaver::probeVideo() (keys probe, video_codec,
+   *   faststart, browser_readable).
+   */
+  protected static function storeVideoProbe(int $fid, array $probe): void {
+    \Drupal::state()->set('media_album_av.video_probe.' . $fid, [
+      'probe' => !empty($probe['probe']),
+      'video_codec' => (string) ($probe['video_codec'] ?? ''),
+      'faststart' => !empty($probe['faststart']),
+      'browser_readable' => !empty($probe['browser_readable']),
+      'checked_at' => \Drupal::time()->getRequestTime(),
+    ]);
+  }
+
+  /**
+   * Returns the last persisted ffprobe diagnostic of a file, if any.
+   *
+   * @param int $fid
+   *   File ID.
+   *
+   * @return array|null
+   *   ['probe' => bool, 'video_codec' => string, 'faststart' => bool,
+   *   'browser_readable' => bool, 'checked_at' => int] or NULL.
+   */
+  public static function getVideoProbe(int $fid): ?array {
+    $probe = \Drupal::state()->get('media_album_av.video_probe.' . $fid);
+    return is_array($probe) ? $probe : NULL;
   }
 
   /**
@@ -647,12 +689,22 @@ class MediaAlbumAvVideoForm extends FormBase {
     $tmp = $file_system->getTempDirectory() . '/videorescan-' . $fid . '.mp4';
     $got = \Drupal\media_album_av_common\Service\MediaSaver::streamSample($uri, $tmp, 8 * 1024 * 1024);
     if ($got === FALSE || $got === 0) {
+      static::storeVideoProbe($fid, [
+        'probe' => FALSE,
+        'video_codec' => '',
+        'faststart' => FALSE,
+        'browser_readable' => FALSE,
+      ]);
       $context['results']['unreadable'][] = $label;
       $context['finished'] = 1;
       return;
     }
     $probe = $saver->probeVideo($tmp);
     try { $file_system->delete($tmp); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
+    // Persist the diagnostic (codec/faststart/readable) so the Videos
+    // list and the Maintenance report show the last known status
+    // without re-downloading/probing every file on display.
+    static::storeVideoProbe($fid, $probe);
     $ok = $probe['probe'] && $probe['browser_readable'] && $probe['faststart'];
     // Média éventuellement lié (peut être absent : fichier orphelin).
     $mid = NULL;
@@ -975,6 +1027,7 @@ class MediaAlbumAvVideoForm extends FormBase {
           // Fichier corrigé et conforme : mémorise l'état par fid (couvre
           // aussi les fichiers sans média) puis pose le flag sur le média lié.
           static::setVerified($fid, TRUE);
+          static::storeVideoProbe($fid, $probe);
           try {
             $mids = array_slice(static::findMediaIdsByFile($fid), 0, 1);
             if ($mids) {

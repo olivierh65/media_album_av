@@ -52,6 +52,13 @@ class PerceptualHashBatchForm extends FormBase {
       $form['unavailable'] = [
         '#markup' => $this->t('La librairie intervention/imagehash est absente (composer require intervention/imagehash).'),
       ];
+      $form['actions'] = ['#type' => 'actions'];
+      $form['actions']['back_to_dashboard'] = [
+        '#type' => 'link',
+        '#title' => $this->t('Retour au dashboard'),
+        '#url' => \Drupal\Core\Url::fromRoute('media_album_av.dashboard'),
+        '#attributes' => ['class' => ['button']],
+      ];
       return $form;
     }
     $bundles = ['' => $this->t('Tous les bundles image')];
@@ -76,6 +83,12 @@ class PerceptualHashBatchForm extends FormBase {
       '#description' => $this->t("Le hash est calculé depuis le dérivé medium. Sans génération, seuls les médias dont le dérivé existe déjà sont traités."),
     ];
     $form['actions'] = ['#type' => 'actions'];
+    $form['actions']['back_to_dashboard'] = [
+      '#type' => 'link',
+      '#title' => $this->t('Retour au dashboard'),
+      '#url' => \Drupal\Core\Url::fromRoute('media_album_av.dashboard'),
+      '#attributes' => ['class' => ['button']],
+    ];
     $form['actions']['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Calculer les empreintes'),

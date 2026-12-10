@@ -145,6 +145,12 @@ class MediaAlbumAvVideoForm extends FormBase {
     ];
 
     $form['actions'] = ['#type' => 'actions'];
+    $form['actions']['back_to_dashboard'] = [
+      '#type' => 'link',
+      '#title' => $this->t('Retour au dashboard'),
+      '#url' => \Drupal\Core\Url::fromRoute('media_album_av.dashboard'),
+      '#attributes' => ['class' => ['button']],
+    ];
     $form['actions']['remux'] = [
       '#type' => 'submit',
       '#value' => $this->t('Remux faststart (rapide, sans perte)'),

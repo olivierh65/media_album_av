@@ -196,6 +196,12 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     ];
 
     $form['actions'] = ['#type' => 'actions'];
+    $form['actions']['back_to_dashboard'] = [
+      '#type' => 'link',
+      '#title' => $this->t('Retour au dashboard'),
+      '#url' => Url::fromRoute('media_album_av.dashboard'),
+      '#attributes' => ['class' => ['button']],
+    ];
     $form['actions']['submit'] = [
       '#type' => 'submit',
       '#value' => $this->t('Regenerate Derivatives'),

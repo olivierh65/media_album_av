@@ -10,7 +10,7 @@ namespace Drupal\media_album_av\Form;
   use Drupal\image\ImageStyleInterface;
   use Drupal\media_album_s3\Service\DerivativeGenerator;
   use Drupal\media_album_s3\Service\RemoteFileStatusService;
-  use Drupal\media_album_s3\Service\ThumbnailStorage;
+  use Drupal\media_album_av_common\Service\DerivativePlacementService;
   use Drupal\media_album_s3\Service\VideoThumbnailGenerator;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
@@ -31,11 +31,11 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   protected $entityTypeManager;
 
   /**
-   * The thumbnail storage service.
+   * The derivative placement service (av_common, no S3 dependency).
    *
-   * @var \Drupal\media_album_s3\Service\ThumbnailStorage
+   * @var \Drupal\media_album_av_common\Service\DerivativePlacementService
    */
-  protected $thumbnailStorage;
+  protected $derivativePlacement;
 
   /**
    * The derivative generator.
@@ -70,14 +70,14 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
    */
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
-    ThumbnailStorage $thumbnail_storage,
-    DerivativeGenerator $derivative_generator,
-    VideoThumbnailGenerator $video_thumbnail_generator,
+    DerivativePlacementService $derivative_placement,
+    ?DerivativeGenerator $derivative_generator = NULL,
+    ?VideoThumbnailGenerator $video_thumbnail_generator = NULL,
     ?RemoteFileStatusService $remote_file_status = NULL,
     $grouping_config_service = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
-    $this->thumbnailStorage = $thumbnail_storage;
+    $this->derivativePlacement = $derivative_placement;
     $this->derivativeGenerator = $derivative_generator;
     $this->videoThumbnailGenerator = $video_thumbnail_generator;
     $this->remoteFileStatus = $remote_file_status;
@@ -90,9 +90,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('entity_type.manager'),
-      $container->get('media_album_s3.thumbnail_storage'),
-      $container->get('media_album_s3.derivative_generator'),
-      $container->get('media_album_s3.video_thumbnail_generator'),
+      $container->get('media_album_av_common.derivative_placement'),
+      $container->has('media_album_s3.derivative_generator') ? $container->get('media_album_s3.derivative_generator') : NULL,
+      $container->has('media_album_s3.video_thumbnail_generator') ? $container->get('media_album_s3.video_thumbnail_generator') : NULL,
       $container->has('media_album_s3.remote_file_status') ? $container->get('media_album_s3.remote_file_status') : NULL,
       $container->has('media_album_av_common.album_grouping_config') ? $container->get('media_album_av_common.album_grouping_config') : NULL,
     );
@@ -298,9 +298,14 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       }
     }
 
-    // Video thumbnail regeneration operation.
-    if (!empty($style_ids)) {
+    // Video thumbnail regeneration operation (S3 generator when
+    // available; without media_album_s3 there is no video thumbnail
+    // generator, so the step is skipped with a warning).
+    if (!empty($style_ids) && $this->videoThumbnailGenerator !== NULL) {
       $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force]);
+    }
+    elseif (!empty($style_ids)) {
+      $this->messenger()->addWarning($this->t('Video thumbnail regeneration skipped: media_album_s3 is not enabled.'));
     }
 
     batch_set($batch->toArray());
@@ -473,7 +478,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
         // Résolution album par album : le stockage (local vs S3) dépend
         // de l'album propriétaire du fichier.
-        $derivative_uri = $this->thumbnailStorage->getDerivativeUri($style, $source_uri, $album_id);
+        $derivative_uri = $this->derivativePlacement->getDerivativeUri($style, $source_uri, $album_id);
 
         if ($force) {
           // Delete existing derivative if it exists.
@@ -482,9 +487,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
           }
         }
 
-        // Generate the derivative through the shared generator. It handles
-        // directory creation, the core path and the S3/ACL fallback.
-        if ($this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)) {
+        // Generate the derivative through the shared generator when
+        // available (S3-aware); core fallback otherwise (public/private
+        // sources write through their stream wrapper directly).
+        $generated = $this->derivativeGenerator !== NULL
+          ? $this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)
+          : $style->createDerivative($source_uri, $derivative_uri);
+        if ($generated) {
           $context['sandbox']['generated']++;
         }
         else {
@@ -546,6 +555,10 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
    * Batch operation: regenerate video thumbnails.
    */
   public function regenerateVideoThumbnailsBatch(bool $force, array &$context): void {
+    if ($this->videoThumbnailGenerator === NULL) {
+      $context['finished'] = 1;
+      return;
+    }
     $video_files = $context['results']['video_files'] ?? [];
     // Initialize video-specific sandbox keys (may not exist if sandbox was
     // populated by previous batch operations).
@@ -577,7 +590,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
         // If force, delete existing thumbnail.
         if ($force) {
-          $existing_uri = $this->thumbnailStorage->getVideoThumbnailUri($source_uri, $album_id);
+          $existing_uri = $this->derivativePlacement->getVideoThumbnailUri($source_uri, $album_id);
           $file_system = \Drupal::service('file_system');
           // FileSystemInterface has no exists() method on Drupal 10 (and
           // s3fs' S3fsFileSystemD103 does not provide one either): calling

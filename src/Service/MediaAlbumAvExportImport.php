@@ -1831,12 +1831,12 @@ class MediaAlbumAvExportImport {
     $is_video = $this->isVideoEntry($entry, $source_path);
     if ($local_thumbnail !== NULL || $is_video) {
       $thumbnail_filename = basename($local_thumbnail ?? $source_path) . ($local_thumbnail !== NULL ? '' : '.png');
-      if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
+      if (\Drupal::hasService('media_album_av_common.derivative_placement')) {
         // Follow the configured thumbnail storage instead of writing the
         // thumbnail next to the source file. Videos use the same stable
         // hashed path as the media_thumbnails plugin, so the hook-generated
         // thumbnail is reused rather than duplicated.
-        $thumbnail_storage = \Drupal::service('media_album_s3.thumbnail_storage');
+        $thumbnail_storage = \Drupal::service('media_album_av_common.derivative_placement');
         $thumbnail_uri = $is_video
           ? $thumbnail_storage->getVideoThumbnailUri($target_uri)
           : $thumbnail_storage->getThumbnailFileUri($target_uri, $thumbnail_filename, 'image');

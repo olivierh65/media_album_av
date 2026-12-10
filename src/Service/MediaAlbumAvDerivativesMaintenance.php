@@ -138,8 +138,8 @@ class MediaAlbumAvDerivativesMaintenance {
             $style->flush($uri);
           }
 
-          $derivative_uri = \Drupal::hasService('media_album_s3.thumbnail_storage')
-            ? \Drupal::service('media_album_s3.thumbnail_storage')->getDerivativeUri(
+          $derivative_uri = \Drupal::hasService('media_album_av_common.derivative_placement')
+            ? \Drupal::service('media_album_av_common.derivative_placement')->getDerivativeUri(
               $style,
               $uri,
               $this->resolveThumbnailAlbumId((int) $media->id(), $media_album_ids)

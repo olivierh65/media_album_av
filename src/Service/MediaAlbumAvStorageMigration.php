@@ -335,8 +335,8 @@ class MediaAlbumAvStorageMigration {
 
     $old_uri = $thumbnail->getFileUri();
 
-    if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
-      $new_uri = \Drupal::service('media_album_s3.thumbnail_storage')
+    if (\Drupal::hasService('media_album_av_common.derivative_placement')) {
+      $new_uri = \Drupal::service('media_album_av_common.derivative_placement')
         ->getThumbnailFileUri($new_source_uri, basename($old_uri), $kind);
     }
     else {
@@ -386,8 +386,8 @@ class MediaAlbumAvStorageMigration {
       try {
         $style->flush($file->getFileUri());
 
-        if (\Drupal::hasService('media_album_s3.thumbnail_storage')) {
-          $derivative_uri = \Drupal::service('media_album_s3.thumbnail_storage')->getDerivativeUri($style, $file->getFileUri());
+        if (\Drupal::hasService('media_album_av_common.derivative_placement')) {
+          $derivative_uri = \Drupal::service('media_album_av_common.derivative_placement')->getDerivativeUri($style, $file->getFileUri());
         }
         else {
           $derivative_uri = $style->buildUri($file->getFileUri());

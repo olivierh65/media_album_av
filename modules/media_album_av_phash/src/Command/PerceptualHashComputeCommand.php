@@ -66,15 +66,15 @@ class PerceptualHashComputeCommand extends DrushCommands {
    *     during processing (default: true).
    *   - limit: maximum number of medias to queue (0 = no limit).
    *
-   * @command media_album_av_phash:compute
-   * @aliases mav-phash-compute
-   * @usage drush media_album_av_phash:compute
+   * @command media_album_av:phash-compute
+   * @aliases mav-phash-compute, media_album_av_phash:compute
+   * @usage drush media_album_av:phash-compute
    *   Queue hash computation for every image media without a fingerprint.
-   * @usage drush media_album_av_phash:compute --bundle=media_album_av_photo --limit=100
+   * @usage drush media_album_av:phash-compute --bundle=media_album_av_photo --limit=100
    *   Queue at most 100 medias of a single bundle.
-   * @usage drush media_album_av_phash:compute --only-missing=0
+   * @usage drush media_album_av:phash-compute --only-missing=0
    *   Recompute every fingerprint (queue all image medias).
-   * @usage drush media_album_av_phash:compute --generate-derivatives=0
+   * @usage drush media_album_av:phash-compute --generate-derivatives=0
    *   Only hash medias whose medium derivative already exists.
    */
   public function compute(

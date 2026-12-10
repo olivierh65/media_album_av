@@ -33,12 +33,12 @@ jamais depuis l'original (décodage GD d'un 6000×4000 ≈ 0,7 s).
   `media_album_s3` quand il est présent). Également accessible depuis le
   dashboard `media_album_av` (« Empreintes perceptuelles »).
 - **Queue + Drush** : la commande
-  `drush media_album_av_phash:compute` met les médias image en file
+  `drush media_album_av:phash-compute` (alias historique : `media_album_av_phash:compute`) met les médias image en file
   (`media_album_av_phash_compute`, worker `PerceptualHashQueueWorker`) au
   lieu de les traiter immédiatement :
 
   ```bash
-  drush media_album_av_phash:compute [--bundle=...] [--limit=N] [--only-missing=0|1] [--generate-derivatives=0|1]
+  drush media_album_av:phash-compute [--bundle=...] [--limit=N] [--only-missing=0|1] [--generate-derivatives=0|1]
   drush queue:run media_album_av_phash_compute   # ou laisser passer le cron
   ```
 

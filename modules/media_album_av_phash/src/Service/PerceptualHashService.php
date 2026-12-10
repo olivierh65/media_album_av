@@ -685,6 +685,208 @@ class PerceptualHashService {
   }
 
   /**
+   * Loads stored fingerprints of all image medias in the library.
+   *
+   * Only medias whose bundle carries the hash field are considered.
+   * Optionally computes missing fingerprints first (expensive on large
+   * libraries: one derivative generation per missing media), and/or
+   * restricts the scan to medias carrying a given directory term
+   * (media_drop context without album: the deposit directory).
+   *
+   * @param bool $compute_missing
+   *   Compute (and store) fingerprints for medias that have none yet.
+   * @param int|null $directory_term_id
+   *   When set, only medias tagged with this directory term are scanned.
+   *
+   * @return array
+   *   'hashes' (mid => hex), 'total' (image medias scanned),
+   *   'missing' (still without fingerprint), 'computed' (newly computed).
+   */
+  protected function getLibraryHashes(bool $compute_missing = FALSE, ?int $directory_term_id = NULL): array {
+    $result = [
+      'hashes' => [],
+      'total' => 0,
+      'missing' => 0,
+      'computed' => 0,
+    ];
+    $storage = $this->entityTypeManager->getStorage('media');
+    foreach ($this->imageBundles() as $bundle) {
+      $query = $storage->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('bundle', $bundle);
+      if ($directory_term_id !== NULL && $directory_term_id > 0) {
+        $definitions = \Drupal::service('entity_field.manager')->getFieldDefinitions('media', $bundle);
+        if (!isset($definitions['directory'])) {
+          continue;
+        }
+        $query->condition('directory.target_id', $directory_term_id);
+      }
+      $mids = $query->execute();
+      if (!$mids) {
+        continue;
+      }
+      foreach ($storage->loadMultiple($mids) as $mid => $media) {
+        if (!$media->hasField(self::FIELD_NAME)) {
+          continue;
+        }
+        $result['total']++;
+        $hash = $this->getMediaHash($media);
+        if ($hash === NULL && $compute_missing) {
+          $hash = $this->computeAndStore($media, TRUE, FALSE);
+          if ($hash !== NULL) {
+            $result['computed']++;
+          }
+        }
+        if ($hash === NULL) {
+          $result['missing']++;
+        }
+        else {
+          $result['hashes'][(int) $mid] = $hash;
+        }
+      }
+    }
+    return $result;
+  }
+
+  /**
+   * Finds medias similar to a target across the whole media library.
+   *
+   * Library-wide counterpart of findSimilarInNode() for contexts with
+   * no album (media_drop deposits not yet sent to an album). Only
+   * stored fingerprints are compared, except for the target itself,
+   * whose fingerprint is computed on demand when missing and
+   * $compute_missing_target is TRUE (one derivative generation max).
+   * The returned cluster keeps the usual representation: number 1,
+   * target first, then similar medias by ascending distance.
+   *
+   * @param int $target_id
+   *   Media id to search similar images for.
+   * @param int $threshold
+   *   Maximum Hamming distance.
+   * @param bool $compute_missing_target
+   *   Compute the target fingerprint if it has none yet.
+   * @param int|null $directory_term_id
+   *   Restrict the search to medias carrying this directory term.
+   *
+   * @return array
+   *   Summary: success, found, target_id, threshold, total (image
+   *   medias scanned), with_hash, missing, computed, clusters (at most
+   *   one), similar (id => distance), message.
+   */
+  public function findSimilarInLibrary(int $target_id, int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD, bool $compute_missing_target = TRUE, ?int $directory_term_id = NULL): array {
+    $threshold = max(0, min(64, $threshold));
+    $summary = [
+      'success' => FALSE,
+      'found' => FALSE,
+      'target_id' => $target_id,
+      'threshold' => $threshold,
+      'total' => 0,
+      'with_hash' => 0,
+      'missing' => 0,
+      'computed' => 0,
+      'clusters' => [],
+      'similar' => [],
+      'message' => '',
+    ];
+    $media = $this->entityTypeManager->getStorage('media')->load($target_id);
+    if (!$media || !$media->hasField(self::FIELD_NAME)) {
+      $summary['message'] = 'Media not found or not an image media.';
+      return $summary;
+    }
+    $summary['found'] = TRUE;
+    $summary['success'] = TRUE;
+
+    $library = $this->getLibraryHashes(FALSE, $directory_term_id);
+    $hashes = $library['hashes'];
+    $summary['total'] = $library['total'];
+    $summary['missing'] = $library['missing'];
+
+    if (!isset($hashes[$target_id])) {
+      if (!$compute_missing_target) {
+        $summary['message'] = 'This media has no perceptual fingerprint yet (run the batch computation first).';
+        return $summary;
+      }
+      $hash = $this->computeAndStore($media, TRUE, FALSE);
+      if ($hash === NULL) {
+        $summary['message'] = 'Could not compute the fingerprint of this media.';
+        return $summary;
+      }
+      $hashes[$target_id] = $hash;
+      $summary['computed'] = 1;
+      $summary['missing'] = max(0, $summary['missing'] - 1);
+    }
+    $summary['with_hash'] = count($hashes);
+
+    $summary['similar'] = $this->findSimilarIds($hashes, $target_id, $threshold);
+    if ($summary['similar'] === []) {
+      $summary['message'] = 'No image similar to this media in the library.';
+      return $summary;
+    }
+    $summary['clusters'] = [[
+      'number' => 1,
+      'ids' => array_merge([$target_id], array_keys($summary['similar'])),
+    ]];
+    $summary['message'] = sprintf('%d image(s) similar to media %d in the library.', count($summary['similar']), $target_id);
+    $this->logger->debug('phash findSimilarInLibrary: target=@target threshold=@threshold total=@total with_hash=@with missing=@missing computed=@computed similar=@similar', [
+      '@target' => $target_id,
+      '@threshold' => $threshold,
+      '@total' => $summary['total'],
+      '@with' => $summary['with_hash'],
+      '@missing' => $summary['missing'],
+      '@computed' => $summary['computed'],
+      '@similar' => count($summary['similar']),
+    ]);
+    return $summary;
+  }
+
+  /**
+   * Clusters the whole media library by visual similarity.
+   *
+   * Library-wide counterpart of highlightNodeSimilarities() for
+   * contexts with no album. By default only stored fingerprints are
+   * clustered — computing every missing fingerprint synchronously in
+   * an AJAX request would not scale; the batch form / queue fill them.
+   *
+   * @param int $threshold
+   *   Maximum Hamming distance.
+   * @param int|null $directory_term_id
+   *   Restrict clustering to medias carrying this directory term.
+   *
+   * @return array
+   *   Summary: success, total, with_hash, missing, threshold, clusters,
+   *   grouped, message.
+   */
+  public function clusterLibrarySimilarities(int $threshold = self::DEFAULT_SIMILARITY_THRESHOLD, ?int $directory_term_id = NULL): array {
+    $threshold = max(0, min(64, $threshold));
+    $library = $this->getLibraryHashes(FALSE, $directory_term_id);
+    $clusters = $this->clusterIdsBySimilarity($library['hashes'], array_keys($library['hashes']), $threshold);
+    $grouped = 0;
+    foreach ($clusters as $cluster) {
+      $grouped += count($cluster['ids']);
+    }
+    $this->logger->debug('phash clusterLibrarySimilarities: threshold=@threshold total=@total with_hash=@with missing=@missing clusters=@clusters grouped=@grouped', [
+      '@threshold' => $threshold,
+      '@total' => $library['total'],
+      '@with' => count($library['hashes']),
+      '@missing' => $library['missing'],
+      '@clusters' => count($clusters),
+      '@grouped' => $grouped,
+    ]);
+    return [
+      'success' => TRUE,
+      'total' => $library['total'],
+      'with_hash' => count($library['hashes']),
+      'missing' => $library['missing'],
+      'threshold' => $threshold,
+      'clusters' => $clusters,
+      'grouped' => $grouped,
+      'message' => $clusters === []
+        ? 'No similar images found in the library.'
+        : sprintf('%d similar group(s), %d medias concerned.', count($clusters), $grouped),
+    ];
+  }
+
+  /**
    * Reorders the medias of an album node by visual similarity.
    *
    * @deprecated Replaced by the light table similarity highlighting

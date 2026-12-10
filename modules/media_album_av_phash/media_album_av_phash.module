@@ -8,6 +8,9 @@
  * on image media bundles. Fingerprints are computed lazily:
  *  - on media presave, only when the medium derivative already exists
  *    locally (cheap path, ~10 ms);
+ *  - on media insert (deposit), queued for computation by the
+ *    media_album_av_phash_compute queue worker when still missing —
+ *    the worker generates the medium derivative if needed;
  *  - in batch from the admin form (generates the derivative if needed,
  *    one-time cost per image).
  */
@@ -85,6 +88,23 @@ function media_album_av_phash_create_field() {
 }
 
 /**
+ * Whether deposit-time hash computation is enabled.
+ *
+ * Controlled by the media_drop setting `enable_phash_on_deposit`
+ * (Settings → Media Drop → Upload tab), defaulting to enabled when
+ * the setting is unset or media_drop is not installed. Only gates the
+ * automatic computation at deposit (presave fast path + insert
+ * queueing); the batch form and Drush command remain available.
+ */
+function media_album_av_phash_deposit_hashing_enabled(): bool {
+  if (!\Drupal::service('module_handler')->moduleExists('media_drop')) {
+    return TRUE;
+  }
+  $value = \Drupal::config('media_drop.settings')->get('enable_phash_on_deposit');
+  return $value === NULL ? TRUE : (bool) $value;
+}
+
+/**
  * Implements hook_media_presave().
  *
  * Cheap path only: hash from the medium derivative when it already exists
@@ -92,6 +112,9 @@ function media_album_av_phash_create_field() {
  * media never triggers a download or a full-size decode.
  */
 function media_album_av_phash_media_presave(MediaInterface $media) {
+  if (!media_album_av_phash_deposit_hashing_enabled()) {
+    return;
+  }
   if (!$media->hasField(PerceptualHashService::FIELD_NAME)) {
     return;
   }
@@ -107,6 +130,50 @@ function media_album_av_phash_media_presave(MediaInterface $media) {
   $hash = $service->computeForMedia($media, FALSE, FALSE);
   if ($hash !== NULL) {
     $media->set(PerceptualHashService::FIELD_NAME, $hash);
+  }
+}
+
+/**
+ * Implements hook_media_insert().
+ *
+ * Enqueues the perceptual hash computation for newly deposited image
+ * medias whose fingerprint is still missing after the cheap presave
+ * path (medium derivative not yet generated, or remote S3 source).
+ * The queue worker (cron, 60 s/run) generates the medium derivative if
+ * needed and hashes from it — depositing never blocks on a download or
+ * a full-size decode, and duplicate detection becomes available in the
+ * media manager as soon as the queue drains (typically the next cron).
+ */
+function media_album_av_phash_media_insert(MediaInterface $media) {
+  if (!media_album_av_phash_deposit_hashing_enabled()) {
+    return;
+  }
+  if (!$media->hasField(PerceptualHashService::FIELD_NAME)) {
+    return;
+  }
+  $current = $media->get(PerceptualHashService::FIELD_NAME)->value;
+  if (is_string($current) && $current !== '') {
+    return;
+  }
+  /** @var \Drupal\media_album_av_phash\Service\PerceptualHashService $service */
+  $service = \Drupal::service('media_album_av_phash.hash');
+  if (!$service->isAvailable() || !in_array($media->bundle(), $service->imageBundles(), TRUE)) {
+    return;
+  }
+  try {
+    \Drupal::queue('media_album_av_phash_compute')->createItem([
+      'mid' => (int) $media->id(),
+      'generate_derivatives' => TRUE,
+      'only_missing' => TRUE,
+    ]);
+  }
+  catch (\Throwable $e) {
+    // Never block a deposit on queueing: the batch form / Drush
+    // command remain as fallbacks for missing fingerprints.
+    \Drupal::logger('media_album_av_phash')->warning('Could not queue perceptual hash for media @mid: @msg', [
+      '@mid' => $media->id(),
+      '@msg' => $e->getMessage(),
+    ]);
   }
 }
 

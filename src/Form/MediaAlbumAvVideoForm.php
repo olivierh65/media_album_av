@@ -196,14 +196,14 @@ class MediaAlbumAvVideoForm extends FormBase {
           'data' => [
             '#type' => 'inline_template',
             '#template' => '{{ mark }}',
-            '#context' => ['mark' => $r['faststart'] ? '✅' : '❌'],
+            '#context' => ['mark' => ($r['faststart'] ?? NULL) === NULL ? '—' : ($r['faststart'] ? '✅' : '❌')],
           ],
         ],
         'readable' => [
           'data' => [
             '#type' => 'inline_template',
             '#template' => '{{ mark }}',
-            '#context' => ['mark' => $r['browser_readable'] ? '✅' : '❌'],
+            '#context' => ['mark' => ($r['browser_readable'] ?? NULL) === NULL ? '—' : ($r['browser_readable'] ? '✅' : '❌')],
           ],
         ],
         'checked' => [
@@ -312,24 +312,43 @@ class MediaAlbumAvVideoForm extends FormBase {
       // batch pose aussi le flag si le résultat est conforme.
       // Le dernier diagnostic connu (codec/faststart/lisibilité, persisté
       // au rescan/correction) est réaffiché tel quel quand il existe.
+      // Sans probe persisté, le seul flag « checked » legacy ne suffit
+      // PLUS à déclarer le fichier conforme : il a pu être posé par des
+      // rescans anciens (ex. HEVC alors classé lisible) alors que le
+      // fichier n'est pas sondé. Ces fichiers repartent donc en
+      // « à vérifier » (pending), faststart/lisibilité inconnus (NULL).
       $probe = static::getVideoProbe((int) $fid);
-      $readable = $probe !== NULL ? !empty($probe['browser_readable']) : $checked;
-      $faststart = $probe !== NULL ? !empty($probe['faststart']) : $checked;
+      if ($probe !== NULL) {
+        $readable = !empty($probe['browser_readable']);
+        $faststart = !empty($probe['faststart']);
+        $checked = $readable && $faststart;
+        $needs_remux = $readable && !$faststart;
+        $needs_transcode = !$readable;
+        $pending = FALSE;
+      }
+      else {
+        $readable = NULL;
+        $faststart = NULL;
+        $checked = FALSE;
+        $needs_remux = TRUE;
+        $needs_transcode = FALSE;
+        $pending = TRUE;
+      }
       $rows[$fid] = [
         'filename' => $file->getFilename(),
         'size_mo' => (int) ($file->getSize() / 1048576),
         'video_codec' => $probe['video_codec'] ?? '',
-        // Un fichier "checked" ne l'est que si le rescan a confirmé probe +
-        // lisibilité navigateur + faststart : afficher ces deux colonnes en
-        // vert pour rester cohérent avec le ✅ de la colonne Check.
+        // Un fichier "checked" ne l'est que si le dernier probe a confirmé
+        // lisibilité navigateur + faststart : afficher ces deux colonnes
+        // en vert pour rester cohérent avec le ✅ de la colonne Check.
         'faststart' => $faststart,
         'browser_readable' => $readable,
-        'needs_remux' => $probe !== NULL ? ($readable && !$faststart) : !$checked,
-        'needs_transcode' => $probe !== NULL ? !$readable : FALSE,
+        'needs_remux' => $needs_remux,
+        'needs_transcode' => $needs_transcode,
         'checked' => $checked,
         'mid' => $mid,
         'preview_url' => $preview_url,
-        'pending' => !$checked && $probe === NULL,
+        'pending' => $pending,
       ];
     }
     return $rows;

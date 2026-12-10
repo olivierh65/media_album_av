@@ -59,6 +59,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   protected $remoteFileStatus;
 
   /**
+   * The album grouping config service (per-album image/thumbnail styles).
+   *
+   * @var \Drupal\media_album_av_common\Service\AlbumGroupingConfigService|null
+   */
+  protected $groupingConfigService;
+
+  /**
    * Constructs a MediaAlbumAvRegenerateDerivativesForm object.
    */
   public function __construct(
@@ -67,12 +74,14 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     DerivativeGenerator $derivative_generator,
     VideoThumbnailGenerator $video_thumbnail_generator,
     ?RemoteFileStatusService $remote_file_status = NULL,
+    $grouping_config_service = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->thumbnailStorage = $thumbnail_storage;
     $this->derivativeGenerator = $derivative_generator;
     $this->videoThumbnailGenerator = $video_thumbnail_generator;
     $this->remoteFileStatus = $remote_file_status;
+    $this->groupingConfigService = $grouping_config_service;
   }
 
   /**
@@ -85,6 +94,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $container->get('media_album_s3.derivative_generator'),
       $container->get('media_album_s3.video_thumbnail_generator'),
       $container->has('media_album_s3.remote_file_status') ? $container->get('media_album_s3.remote_file_status') : NULL,
+      $container->has('media_album_av_common.album_grouping_config') ? $container->get('media_album_av_common.album_grouping_config') : NULL,
     );
   }
 
@@ -103,9 +113,13 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
     // Check for album filter from query parameter.
     $album_id = \Drupal::request()->query->get('album');
+    $target_albums = [];
     if (is_numeric($album_id) && (int) $album_id > 0) {
       $form_state->set('media_album_av_album_filter', (int) $album_id);
       $album = \Drupal\node\Entity\Node::load((int) $album_id);
+      if ($album) {
+        $target_albums = [$album];
+      }
       // N12 (même classe que SEC-10) : ne pas divulguer le titre d'un album
       // que l'utilisateur ne peut pas voir.
       $album_title = ($album && $album->access('view')) ? $album->label() : $this->t('Album @id', ['@id' => $album_id]);
@@ -118,6 +132,14 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $form['intro'] = [
         '#markup' => '<p>' . $this->t('This form regenerates image style derivatives for all media in all albums. This is useful when you have changed image styles or when derivatives are missing/corrupted.') . '</p>',
       ];
+      // Scope matching the batch collection (published albums).
+      $target_albums = array_values($this->entityTypeManager->getStorage('node')->loadMultiple(
+        $this->entityTypeManager->getStorage('node')->getQuery()
+          ->condition('type', 'media_album_av')
+          ->condition('status', 1)
+          ->accessCheck(FALSE)
+          ->execute()
+      ));
     }
 
     // Get available image styles.
@@ -127,12 +149,23 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $style_options[$style->id()] = $style->label() . ' (' . $style->id() . ')';
     }
 
+    // Preselect the styles defined in the properties of the targeted
+    // album(s) (image style + thumbnail style). Unchecked styles are
+    // simply not regenerated; leaving everything unchecked still means
+    // "all styles" (see submitForm()).
+    $preselected_styles = array_values(array_intersect(
+      $this->getAlbumDefinedStyleIds($target_albums),
+      array_keys($style_options)
+    ));
+
     $form['styles'] = [
       '#type' => 'checkboxes',
       '#title' => $this->t('Image styles to regenerate'),
-      '#description' => $this->t('Select the image styles to regenerate. Leave empty to regenerate all styles.'),
+      '#description' => $preselected_styles !== []
+        ? $this->t('Styles defined in the targeted album(s) properties are preselected. Adjust as needed; leave empty to regenerate all styles.')
+        : $this->t('Select the image styles to regenerate. Leave empty to regenerate all styles.'),
       '#options' => $style_options,
-      '#default_value' => [],
+      '#default_value' => $preselected_styles,
     ];
 
     $form['force'] = [
@@ -172,6 +205,52 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     ];
 
     return $form;
+  }
+
+  /**
+   * Returns the image style IDs defined in the properties of the albums.
+   *
+   * Per album: the dedicated image style and thumbnail style fields
+   * (with their legacy grouping-config JSON fallback, via
+   * AlbumGroupingConfigService, no default fallback). Only styles that
+   * still exist are kept.
+   *
+   * @param \Drupal\node\NodeInterface[] $albums
+   *   Targeted album nodes.
+   *
+   * @return string[]
+   *   Unique style IDs defined by at least one album.
+   */
+  protected function getAlbumDefinedStyleIds(array $albums): array {
+    $service = $this->groupingConfigService
+      ?? (\Drupal::service('module_handler')->moduleExists('media_album_av_common')
+        ? \Drupal::service('media_album_av_common.album_grouping_config')
+        : NULL);
+    $ids = [];
+    foreach ($albums as $album) {
+      if ($service !== NULL) {
+        foreach ([
+          $service->getNodeImageStyleConfig($album, FALSE),
+          $service->getNodeThumbnailStyleConfig($album, FALSE),
+        ] as $style_id) {
+          if (is_string($style_id) && $style_id !== '' && ImageStyle::load($style_id)) {
+            $ids[$style_id] = TRUE;
+          }
+        }
+      }
+      else {
+        // Fallback without av_common: dedicated fields only.
+        foreach (['field_mav_image_style', 'field_mav_thumbnail_style'] as $field_name) {
+          if ($album->hasField($field_name) && !$album->get($field_name)->isEmpty()) {
+            $style_id = (string) $album->get($field_name)->value;
+            if ($style_id !== '' && ImageStyle::load($style_id)) {
+              $ids[$style_id] = TRUE;
+            }
+          }
+        }
+      }
+    }
+    return array_keys($ids);
   }
 
   /**

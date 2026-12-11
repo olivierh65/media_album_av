@@ -115,9 +115,10 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     $storage = $this->entityTypeManager->getStorage('node');
 
     // Total albums
+    // Management dashboard: unpublished albums are listed too, so they
+    // can be organised in the light table before publication.
     $total_albums = $storage->getQuery()
       ->condition('type', 'media_album_av')
-      ->condition('status', 1)
       ->accessCheck(FALSE)
       ->count()
       ->execute();
@@ -125,7 +126,6 @@ class MediaAlbumAvDashboardController extends ControllerBase {
     // Albums with media count
     $albums = $storage->getQuery()
       ->condition('type', 'media_album_av')
-      ->condition('status', 1)
       ->accessCheck(FALSE)
       ->execute();
 
@@ -167,6 +167,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'event' => $event,
         'category' => $category,
         'created' => $album->getCreatedTime(),
+        'status' => (int) $album->isPublished(),
         'url' => $this->albumAccessUrl($account, $album->toUrl('canonical', ['absolute' => TRUE])),
         'edit_url' => $this->albumActionUrl($account, 'view.media_album_av_editor.media_album_av_editor', [], ['album_title_filter' => $nid]),
         'view_url' => $event_term ? $this->albumActionUrl($account, 'media_album_fancybox.menu_open', ['term_id' => $event_term->id()]) : '',

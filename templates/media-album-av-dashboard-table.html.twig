@@ -36,6 +36,9 @@
       <tr>
         <td data-label="{{ 'Album'|t }}">
           <a href="{{ album.url }}">{{ album.title }}</a>
+          {% if album.status is defined and not album.status %}
+            <span class="album-unpublished-badge" title="{{ 'Unpublished album: organise it in the light table, then publish it.'|t }}">{{ 'Unpublished'|t }}</span>
+          {% endif %}
         </td>
         <td class="text-center" data-label="{{ 'Media'|t }}">{{ album.media_count }}</td>
         <td data-label="{{ 'Event'|t }}">{{ album.event|default('—') }}</td>

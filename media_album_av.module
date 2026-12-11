@@ -728,7 +728,7 @@ function media_album_av_theme(): array {
  */
 function media_album_av_preprocess_media_album_av_dashboard(array &$variables): void {
   $actions = $variables['actions'] ?? [];
-  $variables['actions_by_row'] = array_chunk($actions, 3, TRUE);
+  $variables['actions_by_row'] = array_chunk($actions, 2, TRUE);
 }
 
 /**

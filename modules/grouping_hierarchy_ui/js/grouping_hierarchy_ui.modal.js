@@ -86,6 +86,27 @@
     el.classList.toggle('ghui-modal__status--error', !!isErr);
   }
 
+  function closeDialog(root) {
+    // La modale est une dialog Drupal (jQuery UI) : fermer le conteneur
+    // de dialogue qui contient la racine, pour declencher detach()
+    // (destruction des Sortable) comme une fermeture manuelle.
+    if (!window.jQuery || !root) {
+      return;
+    }
+    var $ = window.jQuery;
+    var $content = $(root).closest('.ui-dialog-content');
+    if ($content.length && typeof $content.dialog === 'function') {
+      $content.dialog('close');
+      return;
+    }
+    var $dialog = $(root).closest('.ui-dialog');
+    if ($dialog.length && typeof $dialog.dialog === 'function') {
+      try {
+        $dialog.dialog('close');
+      } catch (e) { /* deja detachee : on laisse le statut visible */ }
+    }
+  }
+
   function renumberLevels(root) {
     var container = (root || document).querySelector('#ghui-levels');
     if (!container) {
@@ -160,6 +181,7 @@
       .then(function (data) {
         if (data && data.status === 'ok') {
           setStatus('Enregistré (' + (data.levels || 0) + ' niveaux, ' + (data.terms || 0) + ' termes).', false);
+          closeDialog(root);
         } else {
           setStatus((data && data.message) ? data.message : 'Erreur inconnue.', true);
         }

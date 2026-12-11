@@ -154,6 +154,16 @@
   box-shadow: 0 2px 4px rgba(0,105,217,0.15);
 }
 
+/* Le titre doit pouvoir rétrécir dans le flex pour tronquer en ellipsis
+   (sinon il déborde et le début du texte est masqué par l'icône/le cadre).
+   Avec 2 boutons par ligne le début du libellé reste lisible. */
+.action-link .action-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .action-icon {
   display: inline-flex;
   align-items: center;
@@ -176,6 +186,20 @@
 .action-icon[data-icon="hierarchy"]::before { content: "🗂"; }
 .action-icon[data-icon="trash"]::before { content: "🗑"; }
 .action-icon[data-icon="fingerprint"]::before { content: "🖐"; }
+.action-icon[data-icon="refresh"]::before { content: "↻"; font-size: 1.125rem; }
+
+.album-unpublished-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #fff;
+  background: #e67e22;
+  border-radius: 999px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
 
 /* Album actions in table */
 .album-actions {

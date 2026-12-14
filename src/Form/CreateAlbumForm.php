@@ -10,6 +10,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
 use Drupal\media_album_av\Service\MediaAlbumAvCreateService;
+use Drupal\media_album_av_common\Service\CaptionFieldsProvider;
 use Drupal\views\Views;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -54,6 +55,13 @@ class CreateAlbumForm extends FormBase {
   protected MediaAlbumAvCreateService $createService;
 
   /**
+   * Caption fields provider (source unique, partagée avec l'édition).
+   *
+   * @var \Drupal\media_album_av_common\Service\CaptionFieldsProvider
+   */
+  protected CaptionFieldsProvider $captionFields;
+
+  /**
    * Constructs a CreateAlbumForm object.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
@@ -66,6 +74,8 @@ class CreateAlbumForm extends FormBase {
    *   The album config service.
    * @param \Drupal\media_album_av\Service\MediaAlbumAvCreateService $create_service
    *   The album create service.
+   * @param \Drupal\media_album_av_common\Service\CaptionFieldsProvider $caption_fields
+   *   The shared caption fields provider.
    */
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
@@ -73,12 +83,14 @@ class CreateAlbumForm extends FormBase {
     RendererInterface $renderer,
     AlbumConfigService $album_config,
     MediaAlbumAvCreateService $create_service,
+    CaptionFieldsProvider $caption_fields,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->entityFieldManager = $entity_field_manager;
     $this->renderer = $renderer;
     $this->albumConfig = $album_config;
     $this->createService = $create_service;
+    $this->captionFields = $caption_fields;
   }
 
   /**
@@ -91,6 +103,7 @@ class CreateAlbumForm extends FormBase {
       $container->get('renderer'),
       $container->get('media_album_av.album_config'),
       $container->get('media_album_av.create'),
+      $container->get('media_album_av_common.caption_fields'),
     );
   }
 
@@ -140,18 +153,13 @@ class CreateAlbumForm extends FormBase {
     $grouping_config_field = $this->getGroupingConfigField();
     $grouping_defaults = $this->getGroupingDefaultsFromContentType($content_type, $grouping_config_field);
 
-    $caption_fields = $this->getAlbumTextFields($content_type);
+    // Caption selects: source unique CaptionFieldsProvider (common), la
+    // même que le widget d'édition GroupingFieldsWidget. Le défaut peut
+    // être stocké en format legacy (nom seul) : resolveCaptionFieldKey
+    // fait le rapprochement type|nom ou nom seul.
+    $caption_fields = $this->captionFields->getCoverCaptionFieldOptions($content_type);
     $default_caption_field = $grouping_defaults['caption_field'] ?: $this->albumConfig->getCaptionField();
-    // Default may be stored as plain field_name (legacy); find matching key.
-    $default_caption_key = isset($caption_fields[$default_caption_field]) ? $default_caption_field : '';
-    if (empty($default_caption_key)) {
-      foreach (array_keys($caption_fields) as $key) {
-        if (substr($key, strpos($key, '|') + 1) === $default_caption_field) {
-          $default_caption_key = $key;
-          break;
-        }
-      }
-    }
+    $default_caption_key = $this->captionFields->resolveCaptionFieldKey($caption_fields, $default_caption_field);
 
     $form['album_info']['caption_field'] = [
       '#type' => 'select',
@@ -162,17 +170,8 @@ class CreateAlbumForm extends FormBase {
       '#description' => $this->t('Select the node field used as caption for the cover image only.'),
     ];
 
-    $media_caption_fields = $this->getMediaCaptionFields($content_type);
-    $default_media_caption = $grouping_defaults['media_caption_field'];
-    $default_media_caption_key = isset($media_caption_fields[$default_media_caption]) ? $default_media_caption : '';
-    if (empty($default_media_caption_key) && !empty($default_media_caption)) {
-      foreach (array_keys($media_caption_fields) as $key) {
-        if (substr($key, strpos($key, '|') + 1) === $default_media_caption) {
-          $default_media_caption_key = $key;
-          break;
-        }
-      }
-    }
+    $media_caption_fields = $this->captionFields->getMediaCaptionFieldOptions($content_type);
+    $default_media_caption_key = $this->captionFields->resolveCaptionFieldKey($media_caption_fields, $grouping_defaults['media_caption_field']);
 
     $form['album_info']['media_caption_field'] = [
       '#type' => 'select',
@@ -562,76 +561,6 @@ class CreateAlbumForm extends FormBase {
         ])
       );
     }
-  }
-
-  /**
-   * Get text-compatible fields for the configured album content type.
-   *
-   * @param string $content_type
-   *   The content type machine name.
-   *
-   * @return array
-   *   A list of eligible fields keyed by machine name.
-   */
-  private function getAlbumTextFields(string $content_type): array {
-    $field_options = [];
-    $field_definitions = $this->entityFieldManager
-      ->getFieldDefinitions('node', $content_type);
-
-    foreach ($field_definitions as $field_name => $field_def) {
-      $field_type = $field_def->getType();
-      $is_text = in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary']);
-      $is_date = in_array($field_type, ['datetime', 'daterange', 'timestamp', 'created', 'changed']);
-      $is_taxo = $field_type === 'entity_reference' && $field_def->getSetting('target_type') === 'taxonomy_term';
-      if ($is_text || $is_date || $is_taxo) {
-        $field_options[$field_type . '|' . $field_name] = $field_def->getLabel() ?: $field_name;
-      }
-    }
-
-    return $field_options;
-  }
-
-  /**
-   * Get text/date/taxonomy fields available on accepted media bundles.
-   *
-   * @param string $content_type
-   *   The album content type.
-   *
-   * @return array
-   *   Eligible media caption fields keyed by "type|field_name".
-   */
-  private function getMediaCaptionFields(string $content_type): array {
-    $options = [];
-    $node_fields = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
-    $media_bundles = [];
-
-    foreach ($node_fields as $field_def) {
-      if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference')
-        && $field_def->getSetting('target_type') === 'media') {
-        $handler_settings = $field_def->getSetting('handler_settings') ?? [];
-        foreach (($handler_settings['target_bundles'] ?? []) as $bundle) {
-          $media_bundles[$bundle] = $bundle;
-        }
-      }
-    }
-
-    foreach (array_keys($media_bundles) as $media_bundle) {
-      $media_fields = $this->entityFieldManager->getFieldDefinitions('media', $media_bundle);
-      foreach ($media_fields as $field_name => $field_def) {
-        $field_type = $field_def->getType();
-        $is_text = in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary']);
-        $is_date = in_array($field_type, ['datetime', 'daterange', 'timestamp', 'created', 'changed']);
-        $is_taxo = $field_type === 'entity_reference' && $field_def->getSetting('target_type') === 'taxonomy_term';
-        if ($is_text || $is_date || $is_taxo) {
-          $key = $field_type . '|' . $field_name;
-          if (!isset($options[$key])) {
-            $options[$key] = $field_def->getLabel() ?: $field_name;
-          }
-        }
-      }
-    }
-
-    return $options;
   }
 
   /**

@@ -159,7 +159,7 @@ class CreateAlbumForm extends FormBase {
     // fait le rapprochement type|nom ou nom seul.
     $caption_fields = $this->captionFields->getCoverCaptionFieldOptions($content_type);
     $default_caption_field = $grouping_defaults['caption_field'] ?: $this->albumConfig->getCaptionField();
-    $default_caption_key = $this->captionFields->resolveCaptionFieldKey($caption_fields, $default_caption_field);
+    $default_caption_key = $this->captionFields->resolveCaptionFieldKey($caption_fields, $default_caption_field, CaptionFieldsProvider::SOURCE_ALBUM);
 
     $form['album_info']['caption_field'] = [
       '#type' => 'select',
@@ -167,11 +167,11 @@ class CreateAlbumForm extends FormBase {
       '#options' => ['' => $this->t('- None -')] + $caption_fields,
       '#default_value' => $default_caption_key,
       '#required' => FALSE,
-      '#description' => $this->t('Select the node field used as caption for the cover image only.'),
+      '#description' => $this->t('Select the field used as caption for the cover image only: an album field ([A]) or a field of the cover media ([M]).'),
     ];
 
     $media_caption_fields = $this->captionFields->getMediaCaptionFieldOptions($content_type);
-    $default_media_caption_key = $this->captionFields->resolveCaptionFieldKey($media_caption_fields, $grouping_defaults['media_caption_field']);
+    $default_media_caption_key = $this->captionFields->resolveCaptionFieldKey($media_caption_fields, $grouping_defaults['media_caption_field'], CaptionFieldsProvider::SOURCE_MEDIA);
 
     $form['album_info']['media_caption_field'] = [
       '#type' => 'select',
@@ -179,7 +179,7 @@ class CreateAlbumForm extends FormBase {
       '#options' => ['' => $this->t('- None -')] + $media_caption_fields,
       '#default_value' => $default_media_caption_key,
       '#required' => FALSE,
-      '#description' => $this->t('Select the media field used as caption for album medias.'),
+      '#description' => $this->t('Select the field used as caption for album medias: a media field ([M]) or an album field ([A]).'),
     ];
 
     $image_style_options = $this->getImageStyleOptions();

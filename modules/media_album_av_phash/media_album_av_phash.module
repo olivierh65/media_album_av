@@ -139,10 +139,13 @@ function media_album_av_phash_media_presave(MediaInterface $media) {
  * Enqueues the perceptual hash computation for newly deposited image
  * medias whose fingerprint is still missing after the cheap presave
  * path (medium derivative not yet generated, or remote S3 source).
- * The queue worker (cron, 60 s/run) generates the medium derivative if
- * needed and hashes from it — depositing never blocks on a download or
- * a full-size decode, and duplicate detection becomes available in the
- * media manager as soon as the queue drains (typically the next cron).
+ * Bundles using deferred media processing are skipped: their pending
+ * media is already queued in media_album_av_media_processing, whose
+ * worker computes the requested pHash. The queue worker (cron, 60 s/run)
+ * generates the medium derivative if needed and hashes from it —
+ * depositing never blocks on a download or a full-size decode, and
+ * duplicate detection becomes available in the media manager as soon
+ * as the queue drains (typically the next cron).
  */
 function media_album_av_phash_media_insert(MediaInterface $media) {
   if (!media_album_av_phash_deposit_hashing_enabled()) {
@@ -159,6 +162,17 @@ function media_album_av_phash_media_insert(MediaInterface $media) {
   $service = \Drupal::service('media_album_av_phash.hash');
   if (!$service->isAvailable() || !in_array($media->bundle(), $service->imageBundles(), TRUE)) {
     return;
+  }
+  // When the bundle opts into deferred media processing, the deposit is
+  // already queued in media_album_av_media_processing and its worker
+  // computes the requested pHash from the local copy. Never enqueue the
+  // same media in a second queue.
+  if (\Drupal::hasService('media_album_av_common.media_processing')) {
+    $processing = \Drupal::service('media_album_av_common.media_processing');
+    if ($processing->findStatusFieldName($media->bundle()) !== NULL
+      && $processing->getStatus($media) === \Drupal\media_album_av_common\Service\MediaProcessingService::STATUS_PENDING) {
+      return;
+    }
   }
   try {
     \Drupal::queue('media_album_av_phash_compute')->createItem([

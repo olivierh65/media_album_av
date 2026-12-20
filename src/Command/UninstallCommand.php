@@ -121,8 +121,9 @@ class UninstallCommand extends DrushCommands {
   protected function deleteVocabularies(): void {
     $vocabularies = [
       'media_album_av_authors',
-      'media_album_av_category',
+      'media_album_av_moment',
       'media_album_av_event',
+      'media_album_av_event_group',
       'media_album_av_folders',
     ];
 

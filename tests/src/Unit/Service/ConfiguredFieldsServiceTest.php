@@ -12,7 +12,7 @@ use Drupal\Tests\UnitTestCase;
 /**
  * Tests the ConfiguredFieldsService.
  *
- * Covers the three supported storage formats for category/author fields:
+ * Covers the three supported storage formats for moment/author fields:
  * - array format (["field_name" => ..., "autocreate" => ...]);
  * - legacy string format;
  * - missing config (defaults).
@@ -41,14 +41,14 @@ class ConfiguredFieldsServiceTest extends UnitTestCase {
   /**
    * Tests the array storage format.
    *
-   * @covers ::getCategoryField
-   * @covers ::getCategoryFieldConfig
+   * @covers ::getMomentField
+   * @covers ::getMomentFieldConfig
    * @covers ::getAuthorField
-   * @covers ::isCategoryAutocreateEnabled
+   * @covers ::isMomentAutocreateEnabled
    */
   public function testArrayFormat(): void {
     $service = $this->buildService([
-      'category_fields' => [
+      'moment_fields' => [
         'media_album_av_photo' => [
           'field_name' => 'field_photo_cat',
           'autocreate' => TRUE,
@@ -59,89 +59,89 @@ class ConfiguredFieldsServiceTest extends UnitTestCase {
       ],
     ]);
 
-    $this->assertSame('field_photo_cat', $service->getCategoryField('media_album_av_photo'));
+    $this->assertSame('field_photo_cat', $service->getMomentField('media_album_av_photo'));
     $this->assertSame([
       'field_name' => 'field_photo_cat',
       'autocreate' => TRUE,
-    ], $service->getCategoryFieldConfig('media_album_av_photo'));
+    ], $service->getMomentFieldConfig('media_album_av_photo'));
     $this->assertSame('field_photo_author', $service->getAuthorField('media_album_av_photo'));
-    $this->assertTrue($service->isCategoryAutocreateEnabled('media_album_av_photo'));
+    $this->assertTrue($service->isMomentAutocreateEnabled('media_album_av_photo'));
   }
 
   /**
    * Tests the legacy string storage format.
    *
-   * @covers ::getCategoryField
-   * @covers ::getCategoryFieldConfig
+   * @covers ::getMomentField
+   * @covers ::getMomentFieldConfig
    * @covers ::getAuthorField
-   * @covers ::isCategoryAutocreateEnabled
+   * @covers ::isMomentAutocreateEnabled
    */
   public function testLegacyStringFormat(): void {
     $service = $this->buildService([
-      'category_fields' => ['media_album_av_video' => 'field_legacy_cat'],
+      'moment_fields' => ['media_album_av_video' => 'field_legacy_cat'],
       'author_fields' => ['media_album_av_video' => 'field_legacy_author'],
     ]);
 
-    $this->assertSame('field_legacy_cat', $service->getCategoryField('media_album_av_video'));
+    $this->assertSame('field_legacy_cat', $service->getMomentField('media_album_av_video'));
     $this->assertSame([
       'field_name' => 'field_legacy_cat',
       'autocreate' => FALSE,
-    ], $service->getCategoryFieldConfig('media_album_av_video'));
+    ], $service->getMomentFieldConfig('media_album_av_video'));
     $this->assertSame('field_legacy_author', $service->getAuthorField('media_album_av_video'));
     // Legacy format carries no autocreate flag.
-    $this->assertFalse($service->isCategoryAutocreateEnabled('media_album_av_video'));
+    $this->assertFalse($service->isMomentAutocreateEnabled('media_album_av_video'));
   }
 
   /**
    * Tests defaults for the two known media types.
    *
-   * @covers ::getCategoryField
-   * @covers ::getCategoryFieldConfig
+   * @covers ::getMomentField
+   * @covers ::getMomentFieldConfig
    * @covers ::getAuthorField
    */
   public function testDefaultsForKnownTypes(): void {
     $service = $this->buildService([]);
 
-    $this->assertSame('field_media_album_av_category', $service->getCategoryField('media_album_av_photo'));
-    $this->assertSame('field_media_album_av_category', $service->getCategoryField('media_album_av_video'));
+    $this->assertSame('field_media_album_av_moment', $service->getMomentField('media_album_av_photo'));
+    $this->assertSame('field_media_album_av_moment', $service->getMomentField('media_album_av_video'));
     $this->assertSame('field_media_album_av_author', $service->getAuthorField('media_album_av_photo'));
     $this->assertSame('field_media_album_av_author', $service->getAuthorField('media_album_av_video'));
     $this->assertSame([
-      'field_name' => 'field_media_album_av_category',
+      'field_name' => 'field_media_album_av_moment',
       'autocreate' => FALSE,
-    ], $service->getCategoryFieldConfig('media_album_av_photo'));
+    ], $service->getMomentFieldConfig('media_album_av_photo'));
   }
 
   /**
    * Tests unknown media types return NULL.
    *
-   * @covers ::getCategoryField
-   * @covers ::getCategoryFieldConfig
+   * @covers ::getMomentField
+   * @covers ::getMomentFieldConfig
    * @covers ::getAuthorField
-   * @covers ::isCategoryAutocreateEnabled
+   * @covers ::isMomentAutocreateEnabled
    */
   public function testUnknownMediaType(): void {
     $service = $this->buildService([]);
 
-    $this->assertNull($service->getCategoryField('unknown_bundle'));
-    $this->assertNull($service->getCategoryFieldConfig('unknown_bundle'));
+    $this->assertNull($service->getMomentField('unknown_bundle'));
+    $this->assertNull($service->getMomentFieldConfig('unknown_bundle'));
     $this->assertNull($service->getAuthorField('unknown_bundle'));
-    $this->assertFalse($service->isCategoryAutocreateEnabled('unknown_bundle'));
+    $this->assertFalse($service->isMomentAutocreateEnabled('unknown_bundle'));
   }
 
   /**
    * Tests the array format without explicit autocreate defaults to FALSE.
    *
-   * @covers ::isCategoryAutocreateEnabled
+   * @covers ::isMomentAutocreateEnabled
    */
   public function testAutocreateDefaultsToFalse(): void {
     $service = $this->buildService([
-      'category_fields' => [
+      'moment_fields' => [
         'media_album_av_photo' => ['field_name' => 'field_photo_cat'],
       ],
     ]);
 
-    $this->assertFalse($service->isCategoryAutocreateEnabled('media_album_av_photo'));
+    $this->assertFalse($service->isMomentAutocreateEnabled('media_album_av_photo'));
   }
 
 }

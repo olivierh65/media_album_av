@@ -8,7 +8,10 @@ uuid: null
 node_authors_field: field_media_album_av_authors
 album_content_type: media_album_av
 event_vocabulary: media_album_av_event
+event_group_vocabulary: media_album_av_event_group
+event_group_field: field_media_album_av_event_group
 caption_field: null
+media_caption_field: null
 date_field: field_media_album_av_date
 event_field: field_media_album_av_event
 author_fields:
@@ -27,10 +30,14 @@ log_levels:
   media_album_av: warning
   media_album_av_common: warning
   media_album_s3: warning
-category_fields:
+moment_fields:
   media_album_av_photo:
-    field_name: field_media_album_av_category
+    field_name: field_media_album_av_moment
     autocreate: true
   media_album_av_video:
-    field_name: field_media_album_av_category
+    field_name: field_media_album_av_moment
     autocreate: true
+default_grouping_hierarchy:
+  - 'node:field_media_album_av_event_group'
+  - 'node:field_media_album_av_event'
+  - 'media:field_media_album_av_moment'

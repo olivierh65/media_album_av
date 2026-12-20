@@ -9,7 +9,7 @@
  *   - title: Album title
  *   - media_count: Number of media in album
  *   - event: Event term label
- *   - category: Category term label
+ *   - moment: Moment term label
  *   - created: Creation timestamp
  *   - url: Canonical URL
  *   - edit_url: Light-table editor URL
@@ -26,7 +26,7 @@
       <th>{{ 'Album'|t }}</th>
       <th>{{ 'Media'|t }}</th>
       <th>{{ 'Event'|t }}</th>
-      <th>{{ 'Category'|t }}</th>
+      <th>{{ 'Moment'|t }}</th>
       <th>{{ 'Created'|t }}</th>
       <th>{{ 'Actions'|t }}</th>
     </tr>
@@ -42,7 +42,7 @@
         </td>
         <td class="text-center" data-label="{{ 'Media'|t }}">{{ album.media_count }}</td>
         <td data-label="{{ 'Event'|t }}">{{ album.event|default('—') }}</td>
-        <td data-label="{{ 'Category'|t }}">{{ album.category|default('—') }}</td>
+        <td data-label="{{ 'Moment'|t }}">{{ album.moment|default('—') }}</td>
         <td class="text-right" data-label="{{ 'Created'|t }}">{{ album.created|date('d/m/Y H:i') }}</td>
         <td class="text-center" data-label="{{ 'Actions'|t }}">
           <div class="album-actions">

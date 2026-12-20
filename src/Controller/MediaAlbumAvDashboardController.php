@@ -145,19 +145,19 @@ class MediaAlbumAvDashboardController extends ControllerBase {
 
       $total_media += $media_count;
 
-      // Get event and category if available
+      // Get event and moment if available.
       $event = '';
-      $category = '';
+      $moment = '';
       $event_term = NULL;
-      $cat_term = NULL;
+      $moment_term = NULL;
 
       if ($album->hasField('field_media_album_av_event') && !$album->get('field_media_album_av_event')->isEmpty()) {
         $event_term = $album->get('field_media_album_av_event')->entity;
         $event = $event_term ? $event_term->label() : '';
       }
-      if ($album->hasField('field_media_album_av_category') && !$album->get('field_media_album_av_category')->isEmpty()) {
-        $cat_term = $album->get('field_media_album_av_category')->entity;
-        $category = $cat_term ? $cat_term->label() : '';
+      if ($album->hasField('field_media_album_av_moment') && !$album->get('field_media_album_av_moment')->isEmpty()) {
+        $moment_term = $album->get('field_media_album_av_moment')->entity;
+        $moment = $moment_term ? $moment_term->label() : '';
       }
 
       $album_details[] = [
@@ -165,7 +165,7 @@ class MediaAlbumAvDashboardController extends ControllerBase {
         'title' => $album->label(),
         'media_count' => $media_count,
         'event' => $event,
-        'category' => $category,
+        'moment' => $moment,
         'created' => $album->getCreatedTime(),
         'status' => (int) $album->isPublished(),
         'url' => $this->albumAccessUrl($account, $album->toUrl('canonical', ['absolute' => TRUE])),

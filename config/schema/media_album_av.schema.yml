@@ -11,9 +11,48 @@ media_album_av.settings:
     event_vocabulary:
       type: string
       label: 'Event vocabulary'
+    event_group_vocabulary:
+      type: string
+      label: 'Event group vocabulary'
+    event_group_field:
+      type: string
+      label: 'Event group field'
+    author_fields:
+      type: sequence
+      label: 'Author fields per media type'
+      sequence:
+        type: mapping
+        mapping:
+          field_name:
+            type: string
+            label: 'Field name'
+          autocreate:
+            type: boolean
+            label: 'Allow auto-creation'
+    moment_fields:
+      type: sequence
+      label: 'Moment fields per media type'
+      sequence:
+        type: mapping
+        mapping:
+          field_name:
+            type: string
+            label: 'Field name'
+          autocreate:
+            type: boolean
+            label: 'Allow auto-creation'
+    default_grouping_hierarchy:
+      type: sequence
+      label: 'Default grouping hierarchy'
+      sequence:
+        type: string
+        label: 'Prefixed grouping field'
     caption_field:
       type: string
       label: 'Caption field'
+    media_caption_field:
+      type: string
+      label: 'Media caption field'
     date_field:
       type: string
       label: 'Date field'

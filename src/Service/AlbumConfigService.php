@@ -68,6 +68,53 @@ class AlbumConfigService {
   }
 
   /**
+   * Get the configured event group vocabulary.
+   *
+   * Event groups are the parent terms of the event vocabulary by default,
+   * but a dedicated vocabulary can be selected in the album settings.
+   *
+   * @return string|null
+   *   The vocabulary ID or NULL if not configured.
+   */
+  public function getEventGroupVocabulary(): ?string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $vocab = $config->get('event_group_vocabulary');
+    // Missing key: legacy sites fall back to the Event vocabulary. An
+    // explicit empty string means "None" and disables the Event Group tree.
+    if ($vocab === NULL) {
+      $vocab = $config->get('event_vocabulary');
+    }
+    return ($vocab !== NULL && $vocab !== '') ? $vocab : NULL;
+  }
+
+  /**
+   * Get the configured event group field name.
+   *
+   * @return string
+   *   The field name (defaults to 'field_media_album_av_event_group').
+   */
+  public function getEventGroupField(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    return $config->get('event_group_field') ?? 'field_media_album_av_event_group';
+  }
+
+  /**
+   * Get the default grouping hierarchy applied to new albums.
+   *
+   * @return string[]
+   *   Ordered prefixed field names (e.g. "node:field_name" or
+   *   "media:field_name").
+   */
+  public function getDefaultGroupingHierarchy(): array {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $hierarchy = $config->get('default_grouping_hierarchy') ?? [];
+    if (!is_array($hierarchy)) {
+      return [];
+    }
+    return array_values(array_filter($hierarchy, static fn ($field) => is_string($field) && $field !== ''));
+  }
+
+  /**
    * Get the configured preferred media directory vocabulary.
    *
    * @return string|null
@@ -110,6 +157,17 @@ class AlbumConfigService {
   public function getCaptionField(): string {
     $config = $this->configFactory->get('media_album_av.settings');
     return $config->get('caption_field') ?? 'field_media_album_av_description';
+  }
+
+  /**
+   * Get the configured media caption field name.
+   *
+   * @return string
+   *   The field key or field name, or an empty string when not configured.
+   */
+  public function getMediaCaptionField(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    return (string) ($config->get('media_caption_field') ?? '');
   }
 
   /**

@@ -1314,3 +1314,488 @@ function media_album_av_update_10314(): string {
 
   return t('Removed legacy global gallery flag (field_media_album_av_in_gallery); @count unset link(s) marked hidden from it.', ['@count' => $migrated]);
 }
+
+/**
+ * Removes the Event Group field from media bundles.
+ *
+ * Event Group now lives on the album as a taxonomy reference: the media
+ * value was only a denormalized copy of the event parent label.
+ */
+function _media_album_av_remove_media_event_group_field(): string {
+  $field_name = 'field_media_album_av_event_group';
+  $bundles = ['media_album_av_photo', 'media_album_av_video'];
+  $removed_displays = 0;
+
+  foreach ($bundles as $bundle) {
+    $form_display = EntityFormDisplay::load("media.{$bundle}.default");
+    if ($form_display && $form_display->getComponent($field_name) !== NULL) {
+      $form_display->removeComponent($field_name);
+      $form_display->save();
+      $removed_displays++;
+    }
+    $view_display = EntityViewDisplay::load("media.{$bundle}.default");
+    if ($view_display && $view_display->getComponent($field_name) !== NULL) {
+      $view_display->removeComponent($field_name);
+      $view_display->save();
+      $removed_displays++;
+    }
+  }
+
+  $field_configs = \Drupal::entityTypeManager()
+    ->getStorage('field_config')
+    ->loadByProperties([
+      'entity_type' => 'media',
+      'field_name' => $field_name,
+    ]);
+  foreach ($field_configs as $field_config) {
+    $field_config->delete();
+  }
+
+  $storage = FieldStorageConfig::loadByName('media', $field_name);
+  if ($storage) {
+    $storage->delete();
+  }
+
+  return t('Removed media Event Group field; cleaned @count display component(s).', ['@count' => $removed_displays]);
+}
+
+/**
+ * Renames the Category vocabulary to Moment and moves its terms.
+ */
+function _media_album_av_rename_moment_vocabulary(): string {
+  $old_vid = 'media_album_av_category';
+  $new_vid = 'media_album_av_moment';
+  $old_vocabulary = Vocabulary::load($old_vid);
+  $new_vocabulary = Vocabulary::load($new_vid);
+
+  if (!$old_vocabulary) {
+    return $new_vocabulary
+      ? t('Moment vocabulary already renamed.')
+      : t('Category vocabulary not found; nothing to rename.');
+  }
+
+  if (!$new_vocabulary) {
+    $new_vocabulary = Vocabulary::create([
+      'vid' => $new_vid,
+      'name' => 'Media Album AV Moment',
+      'description' => 'Media moment',
+      'weight' => $old_vocabulary->get('weight'),
+      'new_revision' => $old_vocabulary->get('new_revision'),
+    ]);
+    $new_vocabulary->save();
+  }
+
+  $moved = 0;
+  $terms = \Drupal::entityTypeManager()
+    ->getStorage('taxonomy_term')
+    ->loadByProperties(['vid' => $old_vid]);
+  foreach ($terms as $term) {
+    $term->set('vid', $new_vid);
+    $term->save();
+    $moved++;
+  }
+
+  $old_vocabulary = Vocabulary::load($old_vid);
+  if ($old_vocabulary) {
+    $old_vocabulary->delete();
+  }
+
+  return t('Renamed Category vocabulary to Moment; moved @count term(s).', ['@count' => $moved]);
+}
+
+/**
+ * Renames the media Category field to Moment while preserving its values.
+ */
+function _media_album_av_rename_moment_field(): string {
+  $old_field = 'field_media_album_av_category';
+  $new_field = 'field_media_album_av_moment';
+  $old_storage = FieldStorageConfig::loadByName('media', $old_field);
+
+  if (!$old_storage) {
+    return FieldStorageConfig::loadByName('media', $new_field)
+      ? t('Moment media field already renamed.')
+      : t('Category media field not found; nothing to rename.');
+  }
+
+  if (!FieldStorageConfig::loadByName('media', $new_field)) {
+    $storage_data = $old_storage->toArray();
+    unset($storage_data['uuid'], $storage_data['dependencies'], $storage_data['_core'], $storage_data['id']);
+    $storage_data['field_name'] = $new_field;
+    FieldStorageConfig::create($storage_data)->save();
+  }
+
+  $old_field_configs = \Drupal::entityTypeManager()
+    ->getStorage('field_config')
+    ->loadByProperties([
+      'entity_type' => 'media',
+      'field_name' => $old_field,
+    ]);
+
+  foreach ($old_field_configs as $old_field_config) {
+    if (FieldConfig::loadByName('media', $old_field_config->get('bundle'), $new_field)) {
+      continue;
+    }
+    $field_data = $old_field_config->toArray();
+    unset($field_data['uuid'], $field_data['dependencies'], $field_data['_core'], $field_data['id']);
+    $field_data['field_name'] = $new_field;
+    $field_data['label'] = 'Moment';
+    $field_data['settings']['handler_settings']['target_bundles'] = [
+      'media_album_av_moment' => 'media_album_av_moment',
+    ];
+    FieldConfig::create($field_data)->save();
+  }
+
+  // Copy rows (current + revisions) from the old field tables.
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $copied = 0;
+  foreach (['media__', 'media_revision__'] as $prefix) {
+    $old_table = $prefix . $old_field;
+    $new_table = $prefix . $new_field;
+    if (!$schema->tableExists($old_table) || !$schema->tableExists($new_table)) {
+      continue;
+    }
+    if ((int) $database->select($new_table)->countQuery()->execute()->fetchField() > 0) {
+      continue;
+    }
+    $rows = (int) $database->select($old_table)->countQuery()->execute()->fetchField();
+    if ($rows === 0) {
+      continue;
+    }
+    $sample = $database->query('SELECT * FROM {' . $old_table . '} LIMIT 1')->fetchAssoc();
+    if (!$sample) {
+      continue;
+    }
+    $select = $database->select($old_table, 'old');
+    foreach (array_keys($sample) as $old_column) {
+      $new_column = str_replace($old_field, $new_field, $old_column);
+      $select->addField('old', $old_column, $new_column);
+    }
+    $database->insert($new_table)->from($select)->execute();
+    $copied += $rows;
+  }
+
+  // Rename the component in every form/view display of the bundles.
+  foreach ($old_field_configs as $old_field_config) {
+    $bundle = $old_field_config->get('bundle');
+    foreach (\Drupal::configFactory()->listAll("core.entity_form_display.media.{$bundle}.") as $config_name) {
+      $mode = substr($config_name, strlen("core.entity_form_display.media.{$bundle}."));
+      $display = EntityFormDisplay::load("media.{$bundle}.{$mode}");
+      if (!$display || $display->getComponent($old_field) === NULL) {
+        continue;
+      }
+      $component = $display->getComponent($old_field);
+      $display->removeComponent($old_field);
+      if ($display->getComponent($new_field) === NULL) {
+        $display->setComponent($new_field, $component);
+      }
+      $display->save();
+    }
+    foreach (\Drupal::configFactory()->listAll("core.entity_view_display.media.{$bundle}.") as $config_name) {
+      $mode = substr($config_name, strlen("core.entity_view_display.media.{$bundle}."));
+      $display = EntityViewDisplay::load("media.{$bundle}.{$mode}");
+      if (!$display || $display->getComponent($old_field) === NULL) {
+        continue;
+      }
+      $component = $display->getComponent($old_field);
+      $display->removeComponent($old_field);
+      if ($display->getComponent($new_field) === NULL) {
+        $display->setComponent($new_field, $component);
+      }
+      $display->save();
+    }
+  }
+
+  foreach ($old_field_configs as $old_field_config) {
+    $old_field_config->delete();
+  }
+  $old_storage = FieldStorageConfig::loadByName('media', $old_field);
+  if ($old_storage) {
+    $old_storage->delete();
+  }
+
+  return t('Renamed media Category field to Moment; copied @count row(s).', ['@count' => $copied]);
+}
+
+/**
+ * Converts the album Event Group string field to a taxonomy reference.
+ */
+function _media_album_av_convert_album_event_group_field(): string {
+  $field_name = 'field_media_album_av_event_group';
+  $bundle = 'media_album_av';
+  $settings = \Drupal::config('media_album_av.settings');
+  $event_group_vocabulary = $settings->get('event_group_vocabulary')
+    ?: ($settings->get('event_vocabulary') ?: 'media_album_av_event');
+
+  $storage = FieldStorageConfig::loadByName('node', $field_name);
+  if ($storage && $storage->getType() === 'entity_reference') {
+    $field = FieldConfig::loadByName('node', $bundle, $field_name);
+    if ($field) {
+      $handler_settings = $field->getSetting('handler_settings') ?? [];
+      $handler_settings['target_bundles'] = $event_group_vocabulary !== ''
+        ? [$event_group_vocabulary => $event_group_vocabulary]
+        : [];
+      $field->setSetting('handler_settings', $handler_settings)->save();
+    }
+    return t('Album Event Group field is already a taxonomy reference.');
+  }
+
+  // Capture legacy text values before dropping the field tables.
+  $legacy_values = [];
+  $nids = \Drupal::entityQuery('node')
+    ->condition('type', $bundle)
+    ->accessCheck(FALSE)
+    ->execute();
+  foreach (\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids) as $node) {
+    if ($node->hasField($field_name) && !$node->get($field_name)->isEmpty()) {
+      $value = $node->get($field_name)->first()->value ?? '';
+      if ($value !== '') {
+        $legacy_values[$node->id()] = $value;
+      }
+    }
+  }
+
+  $form_display = EntityFormDisplay::load("node.{$bundle}.default");
+  if ($form_display && $form_display->getComponent($field_name) !== NULL) {
+    $form_display->removeComponent($field_name)->save();
+  }
+  $view_display = EntityViewDisplay::load("node.{$bundle}.default");
+  if ($view_display && $view_display->getComponent($field_name) !== NULL) {
+    $view_display->removeComponent($field_name)->save();
+  }
+
+  $field_configs = \Drupal::entityTypeManager()
+    ->getStorage('field_config')
+    ->loadByProperties([
+      'entity_type' => 'node',
+      'bundle' => $bundle,
+      'field_name' => $field_name,
+    ]);
+  foreach ($field_configs as $field_config) {
+    $field_config->delete();
+  }
+  $storage = FieldStorageConfig::loadByName('node', $field_name);
+  if ($storage) {
+    $storage->delete();
+  }
+
+  FieldStorageConfig::create([
+    'field_name' => $field_name,
+    'entity_type' => 'node',
+    'type' => 'entity_reference',
+    'cardinality' => 1,
+    'translatable' => TRUE,
+    'settings' => ['target_type' => 'taxonomy_term'],
+  ])->save();
+
+  FieldConfig::create([
+    'field_name' => $field_name,
+    'entity_type' => 'node',
+    'bundle' => $bundle,
+    'label' => 'Event Group',
+    'description' => 'Event group (parent term of the Event taxonomy).',
+    'required' => FALSE,
+    'settings' => [
+      'handler' => 'default:filter_existing_terms',
+      'handler_settings' => [
+        'target_bundles' => $event_group_vocabulary !== ''
+          ? [$event_group_vocabulary => $event_group_vocabulary]
+          : [],
+        'sort' => [
+          'field' => 'name',
+          'direction' => 'asc',
+        ],
+        'auto_create' => TRUE,
+        'auto_create_bundle' => '',
+      ],
+    ],
+  ])->save();
+
+  $form_display = EntityFormDisplay::load("node.{$bundle}.default");
+  if ($form_display) {
+    $form_display->setComponent($field_name, [
+      'type' => 'entity_reference_autocomplete',
+      'weight' => 26,
+      'region' => 'content',
+      'settings' => [
+        'match_operator' => 'CONTAINS',
+        'match_limit' => 10,
+        'size' => 60,
+        'placeholder' => '',
+      ],
+      'third_party_settings' => [],
+    ])->save();
+  }
+  $view_display = EntityViewDisplay::load("node.{$bundle}.default");
+  if ($view_display) {
+    $view_display->setComponent($field_name, [
+      'type' => 'entity_reference_label',
+      'label' => 'above',
+      'weight' => 8,
+      'region' => 'content',
+      'settings' => ['link' => TRUE],
+      'third_party_settings' => [],
+    ])->save();
+  }
+
+  // Restore legacy labels as taxonomy references.
+  $restored = 0;
+  $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+  foreach ($legacy_values as $nid => $label) {
+    $term_ids = $event_group_vocabulary !== ''
+      ? $term_storage->getQuery()
+        ->condition('vid', $event_group_vocabulary)
+        ->condition('name', $label)
+        ->accessCheck(FALSE)
+        ->range(0, 1)
+        ->execute()
+      : [];
+    if ($term_ids) {
+      $tid = (int) reset($term_ids);
+    }
+    elseif ($event_group_vocabulary !== '') {
+      $term = \Drupal\taxonomy\Entity\Term::create([
+        'vid' => $event_group_vocabulary,
+        'name' => $label,
+      ]);
+      $term->save();
+      $tid = (int) $term->id();
+    }
+    else {
+      continue;
+    }
+    $node = \Drupal::entityTypeManager()->getStorage('node')->load($nid);
+    if ($node) {
+      $node->set($field_name, ['target_id' => $tid])->save();
+      $restored++;
+    }
+  }
+
+  return t('Converted album Event Group to a taxonomy reference; restored @count value(s).', ['@count' => $restored]);
+}
+
+/**
+ * Migrates Event Group / Category configuration to the taxonomy model.
+ */
+function media_album_av_update_10315(): string {
+  $messages = [];
+  $messages[] = _media_album_av_remove_media_event_group_field();
+  $messages[] = _media_album_av_rename_moment_vocabulary();
+
+  $config = \Drupal::configFactory()->getEditable('media_album_av.settings');
+  $category_fields = $config->get('category_fields');
+  if (is_array($category_fields)) {
+    $moment_fields = [];
+    foreach ($category_fields as $media_type_id => $field_settings) {
+      if (is_array($field_settings)) {
+        $field_settings['field_name'] = str_replace(
+          'field_media_album_av_category',
+          'field_media_album_av_moment',
+          $field_settings['field_name'] ?? ''
+        );
+      }
+      else {
+        $field_settings = str_replace(
+          'field_media_album_av_category',
+          'field_media_album_av_moment',
+          (string) $field_settings
+        );
+      }
+      $moment_fields[$media_type_id] = $field_settings;
+    }
+    $config->set('moment_fields', $moment_fields);
+    $config->clear('category_fields');
+  }
+  if (!$config->get('event_group_vocabulary')) {
+    $config->set('event_group_vocabulary', $config->get('event_vocabulary') ?: 'media_album_av_event');
+  }
+  if (!$config->get('event_group_field')) {
+    $config->set('event_group_field', 'field_media_album_av_event_group');
+  }
+  $config->save();
+
+  $messages[] = _media_album_av_rename_moment_field();
+  $messages[] = _media_album_av_convert_album_event_group_field();
+
+  return implode(' ', array_map('strval', $messages));
+}
+
+/**
+ * Creates the dedicated Event Group vocabulary and its default hierarchy.
+ */
+function media_album_av_update_10316(): string {
+  $new_vid = 'media_album_av_event_group';
+  $vocabulary = Vocabulary::load($new_vid);
+  if (!$vocabulary) {
+    Vocabulary::create([
+      'vid' => $new_vid,
+      'name' => 'Media Album AV Event Group',
+      'description' => 'Event groups used to group events in albums',
+    ])->save();
+  }
+
+  $config = \Drupal::configFactory()->getEditable('media_album_av.settings');
+  $old_vid = (string) ($config->get('event_group_vocabulary') ?? '');
+  if ($old_vid === '' || $old_vid === 'media_album_av_event') {
+    $config->set('event_group_vocabulary', $new_vid);
+  }
+  if ($config->get('default_grouping_hierarchy') === NULL) {
+    $config->set('default_grouping_hierarchy', [
+      'node:field_media_album_av_event_group',
+      'node:field_media_album_av_event',
+      'media:field_media_album_av_moment',
+    ]);
+  }
+  $config->save();
+
+  $target_vid = (string) ($config->get('event_group_vocabulary') ?: $new_vid);
+  $migrated = 0;
+  $field = FieldConfig::loadByName('node', 'media_album_av', 'field_media_album_av_event_group');
+  if ($field) {
+    $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+    $nids = \Drupal::entityQuery('node')
+      ->condition('type', 'media_album_av')
+      ->accessCheck(FALSE)
+      ->execute();
+    foreach (\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids) as $node) {
+      if (!$node->hasField('field_media_album_av_event_group') || $node->get('field_media_album_av_event_group')->isEmpty()) {
+        continue;
+      }
+      $tid = (int) $node->get('field_media_album_av_event_group')->target_id;
+      $term = $term_storage->load($tid);
+      if (!$term || $term->bundle() === $target_vid) {
+        continue;
+      }
+      $matches = $term_storage->getQuery()
+        ->condition('vid', $target_vid)
+        ->condition('name', $term->label())
+        ->accessCheck(FALSE)
+        ->range(0, 1)
+        ->execute();
+      if ($matches) {
+        $new_tid = (int) reset($matches);
+      }
+      else {
+        $new_term = \Drupal\taxonomy\Entity\Term::create([
+          'vid' => $target_vid,
+          'name' => $term->label(),
+        ]);
+        $new_term->save();
+        $new_tid = (int) $new_term->id();
+      }
+      $node->set('field_media_album_av_event_group', ['target_id' => $new_tid])->save();
+      $migrated++;
+    }
+
+    $handler_settings = $field->getSetting('handler_settings') ?? [];
+    $handler_settings['target_bundles'] = [$target_vid => $target_vid];
+    $field->setSetting('handler_settings', $handler_settings);
+    $field->set('description', 'Event group term used to group events in albums.');
+    $field->save();
+  }
+
+  return t('Ensured dedicated Event Group vocabulary @vid; migrated @count album value(s).', [
+    '@vid' => $target_vid,
+    '@count' => $migrated,
+  ]);
+}

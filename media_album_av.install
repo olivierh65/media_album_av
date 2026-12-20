@@ -1395,12 +1395,59 @@ function _media_album_av_rename_moment_vocabulary(): string {
     $moved++;
   }
 
-  $old_vocabulary = Vocabulary::load($old_vid);
-  if ($old_vocabulary) {
-    $old_vocabulary->delete();
-  }
-
+  // The legacy vocabulary is deleted later, once the media fields that
+  // still reference it have been migrated. Deleting it now would trigger
+  // entity_reference dependency removal (emptying target_bundles and
+  // logging critical errors) and even delete dependent views.
   return t('Renamed Category vocabulary to Moment; moved @count term(s).', ['@count' => $moved]);
+}
+
+/**
+ * Deletes the legacy Category vocabulary after the media fields migrated.
+ */
+function _media_album_av_delete_legacy_moment_vocabulary(): string {
+  $old_vocabulary = Vocabulary::load('media_album_av_category');
+  if (!$old_vocabulary) {
+    return t('Legacy Category vocabulary already removed.');
+  }
+  $old_vocabulary->delete();
+  return t('Deleted legacy Category vocabulary.');
+}
+
+/**
+ * Replaces a legacy media field reference in active Views before deletion.
+ *
+ * Views that reference a field storage in their handlers/grouping declare a
+ * hard config dependency on it. If the old storage is deleted while such a
+ * view still references it, the config dependency system removes the
+ * handlers and deletes/disables the view (notably media_album_av_editor).
+ */
+function _media_album_av_replace_view_field_reference(string $old_field, string $new_field): int {
+  $updated = 0;
+  foreach (\Drupal::configFactory()->listAll('views.view.') as $config_name) {
+    $config = \Drupal::configFactory()->getEditable($config_name);
+    $data = $config->getRawData();
+    $replace = static function ($value) use (&$replace, $old_field, $new_field) {
+      if (is_array($value)) {
+        $result = [];
+        foreach ($value as $key => $child) {
+          $new_key = is_string($key) ? str_replace($old_field, $new_field, $key) : $key;
+          $result[$new_key] = $replace($child);
+        }
+        return $result;
+      }
+      if (is_string($value)) {
+        return str_replace($old_field, $new_field, $value);
+      }
+      return $value;
+    };
+    $updated_data = $replace($data);
+    if ($updated_data !== $data) {
+      $config->setData($updated_data)->save();
+      $updated++;
+    }
+  }
+  return $updated;
 }
 
 /**
@@ -1506,6 +1553,10 @@ function _media_album_av_rename_moment_field(): string {
     }
   }
 
+  // Migrate active Views before dropping the old field storage so they keep
+  // their handlers and stay enabled.
+  $updated_views = _media_album_av_replace_view_field_reference($old_field, $new_field);
+
   foreach ($old_field_configs as $old_field_config) {
     $old_field_config->delete();
   }
@@ -1514,7 +1565,7 @@ function _media_album_av_rename_moment_field(): string {
     $old_storage->delete();
   }
 
-  return t('Renamed media Category field to Moment; copied @count row(s).', ['@count' => $copied]);
+  return t('Renamed media Category field to Moment; copied @count row(s); updated @views view(s).', ['@count' => $copied, '@views' => $updated_views]);
 }
 
 /**
@@ -1715,6 +1766,7 @@ function media_album_av_update_10315(): string {
   $config->save();
 
   $messages[] = _media_album_av_rename_moment_field();
+  $messages[] = _media_album_av_delete_legacy_moment_vocabulary();
   $messages[] = _media_album_av_convert_album_event_group_field();
 
   return implode(' ', array_map('strval', $messages));

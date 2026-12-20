@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\grouping_hierarchy_ui\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Url;
 use Drupal\grouping_hierarchy_ui\Service\HierarchyManager;
 use Drupal\grouping_hierarchy_ui\Service\ModalHelper;
 use Drupal\grouping_hierarchy_ui\Service\TaxonomyHierarchySaver;
@@ -50,7 +51,7 @@ class ModalController extends ControllerBase {
         'library' => ['grouping_hierarchy_ui/grouping_hierarchy_ui.modal'],
         'drupalSettings' => [
           'grouping_hierarchy_ui' => [
-            'saveUrl' => $this->url('grouping_hierarchy_ui.save')->toString(),
+            'saveUrl' => Url::fromRoute('grouping_hierarchy_ui.save')->toString(),
             'saveToken' => $token,
           ],
         ],

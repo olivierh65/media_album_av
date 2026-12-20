@@ -861,7 +861,9 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       '#type' => 'hidden',
       '#id' => $order_id,
       '#attributes' => ['id' => $order_id],
-      '#value' => implode(',', array_map(static fn($term) => (int) $term['id'], $terms)),
+      // #default_value (not #value) so the order updated by Sortable in the
+      // browser is actually submitted; #value is immutable by design.
+      '#default_value' => implode(',', array_map(static fn($term) => (int) $term['id'], $terms)),
     ];
 
     $items = '';

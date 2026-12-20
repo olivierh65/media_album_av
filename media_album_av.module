@@ -1087,7 +1087,7 @@ function media_album_av_sync_authors(NodeInterface $entity): void {
      $term_id = $route_match->getParameter('term_id') ?? \Drupal::request()->query->get('term_id');
      if (is_numeric($term_id) && (int) $term_id > 0) {
        $term = \Drupal\taxonomy\Entity\Term::load((int) $term_id);
-       if ($term && $term->getVocabularyId() === 'media_album_av_event') {
+       if ($term && $term->bundle() === 'media_album_av_event') {
          // Find album with this event term.
          $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
            ->condition('type', 'media_album_av')

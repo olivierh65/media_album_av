@@ -89,7 +89,7 @@ class PerceptualHashComputeCommand extends DrushCommands {
       $this->logger()->error(
         'intervention/imagehash is not available. Run: composer require intervention/imagehash'
       );
-      return self::EXIT_ERROR;
+      return self::EXIT_FAILURE;
     }
     $only_missing = $this->optionAsBool($options['only-missing'] ?? TRUE);
     $generate = $this->optionAsBool($options['generate-derivatives'] ?? TRUE);
@@ -98,7 +98,7 @@ class PerceptualHashComputeCommand extends DrushCommands {
     $bundles = $bundle !== '' ? [$bundle] : $this->hashService->imageBundles();
     if ($bundles === []) {
       $this->logger()->error('No image media bundle found.');
-      return self::EXIT_ERROR;
+      return self::EXIT_FAILURE;
     }
 
     $query = $this->entityTypeManager->getStorage('media')->getQuery()

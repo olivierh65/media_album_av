@@ -8,6 +8,7 @@
 declare(strict_types=1);
 
 use Drupal\Core\Routing\RouteMatchInterface;
+use Drupal\Core\Url;
 
 /**
  * Implements hook_help().
@@ -18,7 +19,7 @@ function grouping_hierarchy_ui_help($route_name, RouteMatchInterface $route_matc
       $output = '<h2>' . t('Grouping Hierarchy UI') . '</h2>';
       $output .= '<p>' . t('Ce module fournit une interface ergonomique (modale + drag & drop) pour ordonner les niveaux de taxonomies et les termes de chaque niveau, en complément des écrans natifs de Drupal.') . '</p>';
       $output .= '<h3>' . t('Configuration') . '</h3>';
-      $output .= '<p>' . t('Rendez-vous sur la page <a href=":url">Paramètres</a> pour définir le nombre maximum de niveaux et le mapping niveau -> champ.', [':url' => \Drupal::url('grouping_hierarchy_ui.settings')]) . '</p>';
+      $output .= '<p>' . t('Rendez-vous sur la page <a href=":url">Paramètres</a> pour définir le nombre maximum de niveaux et le mapping niveau -> champ.', [':url' => Url::fromRoute('grouping_hierarchy_ui.settings')->toString()]) . '</p>';
       $output .= '<h3>' . t('Utilisation') . '</h3>';
       $output .= '<p>' . t('Depuis le tableau de bord, cliquez sur « Ouvrir la modale d\'ordonnancement ». Dans la modale, réordonnez les niveaux (taxonomies) puis, pour chaque niveau, réordonnez ses termes. Cliquez sur « Enregistrer » pour persister l\'ordre via AJAX.') . '</p>';
       return $output;

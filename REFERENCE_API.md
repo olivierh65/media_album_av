@@ -121,7 +121,7 @@
 | 7 | `getNodeStringLongFields()` | *(aucun)* | **array** | Retourne champs "long text" nœud pour config groupement |
 | 8 | `getContentTypes()` | *(aucun)* | **array** | Liste tous types contenu disponibles |
 | 9 | `getVocabularies()` | *(aucun)* | **array** | Récupère toutes vocabulaires taxonomie |
-| 10 | `getMediaTypesByCategory()` | `$category` (string) | **array** | Filtre types média par catégorie (image ou vidéo) |
+| 10 | `getMediaTypesByCategory()` | `$category` (string) | **array** | Filtre types média par moment (image ou vidéo) |
 | 11 | `getStreamWrappers()` | *(aucun)* | **array** | Retourne flux disponibles (public, private) |
 | 12 | `getAcceptedMediaBundles()` | *(aucun)* | **array** | Extrait bundles média acceptés du champ référence nœud |
 | 13 | `getDefaultAuthorField()` | `$media_type_id` (string) | **string\|null** | Détermine champ auteur par défaut pour type média |
@@ -146,10 +146,10 @@
 | # | Méthode | Paramètres | Retour | Description |
 |---|---------|-----------|--------|-------------|
 | 1 | `__construct()` | `$config_factory` (ConfigFactoryInterface) | **void** | Constructeur - Injecte service config |
-| 2 | `getCategoryField()` | `$media_type_id` (string) | **string\|null** | Retourne champ catégorie configuré pour type média |
-| 3 | `getCategoryFieldConfig()` | `$media_type_id` (string) | **array\|null** | Retourne config complète champ catégorie (field_name, autocreate) |
+| 2 | `getMomentField()` | `$media_type_id` (string) | **string\|null** | Retourne champ moment configuré pour type média |
+| 3 | `getMomentFieldConfig()` | `$media_type_id` (string) | **array\|null** | Retourne config complète champ moment (field_name, autocreate) |
 | 4 | `getAuthorField()` | `$media_type_id` (string) | **string\|null** | Retourne champ auteur configuré pour type média |
-| 5 | `isCategoryAutocreateEnabled()` | `$media_type_id` (string) | **bool** | Vérifie si autocréation catégories activée pour type média |
+| 5 | `isMomentAutocreateEnabled()` | `$media_type_id` (string) | **bool** | Vérifie si autocréation moments activée pour type média |
 
 ---
 

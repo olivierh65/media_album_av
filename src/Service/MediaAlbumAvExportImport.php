@@ -19,7 +19,7 @@ use Psr\Log\LoggerInterface;
  *
  * An export package is a directory containing:
  * - manifest.json: album fields, taxonomy terms (by path), medias with their
- *   attributes (directory, event, author, category, description, title...).
+ *   attributes (directory, event, author, moment, description, title...).
  * - files/: the source files and thumbnails, referenced by relative path.
  *
  * On import, missing taxonomy terms are recreated from their path, files are

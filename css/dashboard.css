@@ -364,7 +364,7 @@
 
 /*
  * Small screens: turn each table row into a card so that no column
- * (Category, Created, Actions, …) is clipped or hidden.
+ * (Moment, Created, Actions, …) is clipped or hidden.
  */
 @media (max-width: 768px) {
   .media-album-av-dashboard {

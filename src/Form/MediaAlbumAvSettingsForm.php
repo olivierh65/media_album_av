@@ -9,6 +9,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperInterface;
 use Drupal\media_album_av\Service\AlbumConfigService;
+use Drupal\media_album_av_common\Service\CaptionFieldsProvider;
 
 /**
  * Configuration form for Media Album AV settings.
@@ -143,6 +144,48 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       '#required' => TRUE,
     ];
 
+    // Default hierarchy applied when a new album is created. The order of
+    // the rows is the grouping order (level 1 first).
+    $grouping_field_options = ['' => '- ' . $this->t('None') . ' -'];
+    try {
+      foreach (\Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')->getAllTaxonomies() as $taxonomy) {
+        $grouping_field_options[$taxonomy['prefixed_field']] = $taxonomy['label'];
+      }
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Unable to load grouping field options: @message', ['@message' => $e->getMessage()]);
+    }
+
+    $default_hierarchy = $config->get('default_grouping_hierarchy') ?? [];
+    $max_levels = 5;
+    try {
+      $max_levels = (int) \Drupal::service('media_album_av_common.grouping_fields')->getMaxGroupingLevels();
+    }
+    catch (\Throwable) {
+      // Keep the 5-level fallback when the common service is unavailable.
+    }
+
+    $form['grouping']['default_grouping_hierarchy_help'] = [
+      '#type' => 'markup',
+      '#markup' => '<p>' . $this->t('Default hierarchy applied to new albums. Leave a level empty to stop at that level.') . '</p>',
+    ];
+    $form['grouping']['default_grouping_hierarchy'] = [
+      '#type' => 'table',
+      '#header' => [$this->t('Level'), $this->t('Grouping field')],
+    ];
+    for ($delta = 0; $delta < $max_levels; $delta++) {
+      $form['grouping']['default_grouping_hierarchy'][$delta]['level'] = [
+        '#markup' => '<strong>' . $this->t('Level @level', ['@level' => $delta + 1]) . '</strong>',
+      ];
+      $form['grouping']['default_grouping_hierarchy'][$delta]['field'] = [
+        '#type' => 'select',
+        '#title' => $this->t('Field for level @level', ['@level' => $delta + 1]),
+        '#title_display' => 'invisible',
+        '#options' => $grouping_field_options,
+        '#default_value' => $default_hierarchy[$delta] ?? '',
+      ];
+    }
+
     // ==========================================
     // 1b. ALBUM CREATION SETTINGS
     // ==========================================
@@ -184,13 +227,44 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       '#required' => FALSE,
     ];
 
-    $node_caption_fields = $this->getNodeAuthorFields($album_content_type);
+    $form['album']['event_group_vocabulary'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Event Group Vocabulary'),
+      '#description' => $this->t('Select the taxonomy vocabulary that stores Event Group terms. Defaults to the Event vocabulary (event groups are its parent terms).'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $vocabularies,
+      '#default_value' => $config->get('event_group_vocabulary') ??
+      $config->get('event_vocabulary') ??
+      (array_key_exists('media_album_av_event', $vocabularies) ? 'media_album_av_event' : NULL) ?? '',
+      '#required' => FALSE,
+    ];
+
+    $caption_fields_provider = \Drupal::service('media_album_av_common.caption_fields');
+    $cover_caption_options = $caption_fields_provider->getCoverCaptionFieldOptions($album_content_type);
+    $media_caption_options = $caption_fields_provider->getMediaCaptionFieldOptions($album_content_type);
+
     $form['album']['caption_field'] = [
       '#type' => 'select',
-      '#title' => $this->t('Album Caption Field'),
-      '#description' => $this->t('Select the node field used for album caption text.'),
-      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $node_caption_fields,
-      '#default_value' => $config->get('caption_field') ?? 'field_media_album_av_description',
+      '#title' => $this->t('Cover caption field'),
+      '#description' => $this->t('Default field used as caption for the cover image: an album field ([A]) or a field of the cover media ([M]).'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $cover_caption_options,
+      '#default_value' => $caption_fields_provider->resolveCaptionFieldKey(
+        $cover_caption_options,
+        $config->get('caption_field'),
+        CaptionFieldsProvider::SOURCE_ALBUM
+      ),
+      '#required' => FALSE,
+    ];
+
+    $form['album']['media_caption_field'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Media caption field'),
+      '#description' => $this->t('Default field used as caption for album medias: a media field ([M]) or an album field ([A]).'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $media_caption_options,
+      '#default_value' => $caption_fields_provider->resolveCaptionFieldKey(
+        $media_caption_options,
+        $config->get('media_caption_field'),
+        CaptionFieldsProvider::SOURCE_MEDIA
+      ),
       '#required' => FALSE,
     ];
 
@@ -505,25 +579,25 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     }
 
     // ==========================================
-    // 3. MEDIA CATEGORY FIELDS
+    // 3. MEDIA MOMENT FIELDS
     // ==========================================
-    $form['media_categories'] = [
+    $form['media_moments'] = [
       '#type' => 'details',
-      '#title' => $this->t('Media Type Category Fields'),
+      '#title' => $this->t('Media Type Moment Fields'),
       '#group' => 'tabs',
       '#open' => FALSE,
       '#tree' => TRUE,
     ];
 
-    $form['media_categories']['description'] = [
+    $form['media_moments']['description'] = [
       '#type' => 'markup',
-      '#markup' => '<p>' . $this->t('Configure which taxonomy field stores the "Category" for each media type, and whether new terms can be auto-created.') . '</p>',
+      '#markup' => '<p>' . $this->t('Configure which taxonomy field stores the "Moment" for each media type, and whether new terms can be auto-created.') . '</p>',
     ];
 
     foreach ($media_types_options as $media_type_id => $media_type_label) {
-      $form['media_categories']['category_fields_' . $media_type_id] = [
+      $form['media_moments']['moment_fields_' . $media_type_id] = [
         '#type' => 'details',
-        '#title' => $this->t('Category field for @media_type', ['@media_type' => $media_type_label]),
+        '#title' => $this->t('Moment field for @media_type', ['@media_type' => $media_type_label]),
         '#open' => FALSE,
       ];
 
@@ -538,23 +612,23 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         }
       }
 
-      $form['media_categories']['category_fields_' . $media_type_id]['field_name'] = [
+      $form['media_moments']['moment_fields_' . $media_type_id]['field_name'] = [
         '#type' => 'select',
-        '#title' => $this->t('Category field'),
+        '#title' => $this->t('Moment field'),
         '#options' => $taxonomy_field_options,
         // BUG-1 : même bug de précédence ?? que pour les champs auteur.
-        '#default_value' => $this->defaultTaxonomyField('category_fields', $media_type_id, $this->getDefaultCategoryField($media_type_id)),
-        '#description' => $this->t('Taxonomy field used as "Category" for this media type.'),
+        '#default_value' => $this->defaultTaxonomyField('moment_fields', $media_type_id, $this->getDefaultMomentField($media_type_id)),
+        '#description' => $this->t('Taxonomy field used as "Moment" for this media type.'),
       ];
 
-      $form['media_categories']['category_fields_' . $media_type_id]['autocreate'] = [
+      $form['media_moments']['moment_fields_' . $media_type_id]['autocreate'] = [
         '#type' => 'checkbox',
         '#title' => $this->t('Allow auto-creation of new terms'),
-        '#default_value' => $config->get('category_fields.' . $media_type_id . '.autocreate') ?? FALSE,
+        '#default_value' => $config->get('moment_fields.' . $media_type_id . '.autocreate') ?? FALSE,
         '#description' => $this->t('If checked, typing a new term name will automatically create it in the vocabulary.'),
         '#states' => [
           'invisible' => [
-            ':input[name="media_categories[category_fields_' . $media_type_id . '][field_name]"]' => ['value' => ''],
+            ':input[name="media_moments[moment_fields_' . $media_type_id . '][field_name]"]' => ['value' => ''],
           ],
         ],
       ];
@@ -567,7 +641,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    * Builds a "field|media_type" select default without ?? precedence bugs.
    *
    * @param string $group
-   *   Config group: "author_fields" or "category_fields".
+   *   Config group: "author_fields" or "moment_fields".
    * @param string $media_type_id
    *   The media type ID.
    * @param string $default_field
@@ -628,18 +702,18 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   }
 
   /**
-   * Get default category field for a media type.
+   * Get default moment field for a media type.
    *
    * @param string $media_type_id
    *   The media type ID.
    *
    * @return string
-   *   The default category field name, or empty string if none.
+   *   The default moment field name, or empty string if none.
    */
-  private function getDefaultCategoryField(string $media_type_id): string {
+  private function getDefaultMomentField(string $media_type_id): string {
     $defaults = [
-      'media_album_av_photo' => 'field_media_album_av_category',
-      'media_album_av_video' => 'field_media_album_av_category',
+      'media_album_av_photo' => 'field_media_album_av_moment',
+      'media_album_av_video' => 'field_media_album_av_moment',
     ];
 
     return $defaults[$media_type_id] ?? '';
@@ -689,11 +763,21 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
 
     // Save grouping settings.
     $config->set('grouping_config_field', $values['grouping']['grouping_config_field']);
+    $default_hierarchy = [];
+    foreach ($values['grouping']['default_grouping_hierarchy'] ?? [] as $row) {
+      $field = $row['field'] ?? '';
+      if ($field !== '' && !in_array($field, $default_hierarchy, TRUE)) {
+        $default_hierarchy[] = $field;
+      }
+    }
+    $config->set('default_grouping_hierarchy', $default_hierarchy);
 
     // Save album settings.
     $config->set('album_content_type', $values['album']['album_content_type']);
     $config->set('event_vocabulary', $values['album']['event_vocabulary']);
+    $config->set('event_group_vocabulary', $values['album']['event_group_vocabulary'] ?? '');
     $config->set('caption_field', $values['album']['caption_field']);
+    $config->set('media_caption_field', $values['album']['media_caption_field'] ?? '');
     $config->set('prefered_media_type_photo', $values['album']['prefered_media_type_photo']);
     $config->set('prefered_media_type_video', $values['album']['prefered_media_type_video']);
     $config->set('prefered_storage_location', $values['album']['prefered_storage_location']);
@@ -727,7 +811,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         $media_type_id = array_pop($parts) ?? $key;
         $field_name = implode('|', $parts);
         $autocreate = (bool) ($settings['autocreate'] ?? FALSE);
-        // N15 : même guard que category_fields — ne jamais stocker un
+        // N15 : même guard que moment_fields — ne jamais stocker un
         // field_name vide (clé corrompue '|media_type_id').
         if (!empty($field_name)) {
           $cleaned_author_fields[$media_type_id] = [
@@ -739,10 +823,10 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     }
     $config->set('author_fields', $cleaned_author_fields)->save();
 
-    // Category fields - iterate over the actual structure.
-    $category_fields_raw = $values['media_categories'] ?? [];
-    $cleaned_category_fields = [];
-    foreach ($category_fields_raw as $key => $settings) {
+    // Moment fields - iterate over the actual structure.
+    $moment_fields_raw = $values['media_moments'] ?? [];
+    $cleaned_moment_fields = [];
+    foreach ($moment_fields_raw as $key => $settings) {
       // Only process entries that have field_name and autocreate (i.e., actual field config, not metadata)
       if (isset($settings['field_name']) && !empty($settings['field_name'])) {
         // Extract media type ID from key if present and field name from value.
@@ -752,7 +836,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         $field_name = implode('|', $parts);
         $autocreate = (bool) ($settings['autocreate'] ?? FALSE);
         if (!empty($field_name)) {
-          $cleaned_category_fields[$media_type_id] = [
+          $cleaned_moment_fields[$media_type_id] = [
             'field_name' => $field_name,
             'autocreate' => $autocreate,
           ];
@@ -760,7 +844,21 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       }
     }
 
-    $config->set('category_fields', $cleaned_category_fields)->save();
+    $config->set('moment_fields', $cleaned_moment_fields)->save();
+
+    // Keep the album Event Group field aligned with the selected
+    // vocabulary so the autocomplete and taxonomy tree stay consistent.
+    $event_group_vocabulary = $values['album']['event_group_vocabulary'] ?? '';
+    $field = \Drupal::entityTypeManager()->getStorage('field_config')
+      ->load('node.' . $values['album']['album_content_type'] . '.field_media_album_av_event_group');
+    if ($field) {
+      $handler_settings = $field->getSetting('handler_settings') ?? [];
+      $handler_settings['target_bundles'] = $event_group_vocabulary !== ''
+        ? [$event_group_vocabulary => $event_group_vocabulary]
+        : [];
+      $field->setSetting('handler_settings', $handler_settings);
+      $field->save();
+    }
 
     parent::submitForm($form, $form_state);
   }

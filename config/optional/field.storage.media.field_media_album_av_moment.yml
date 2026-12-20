@@ -1,17 +1,16 @@
-uuid: 29791a3b-d734-4248-8e39-8fa94ecd3511
+uuid: 7a025716-fa33-4e2d-b9c8-971c52b0df94
 langcode: fr
 status: true
 dependencies:
   module:
     - media
-id: media.field_media_album_av_event_group
-field_name: field_media_album_av_event_group
+    - taxonomy
+id: media.field_media_album_av_moment
+field_name: field_media_album_av_moment
 entity_type: media
-type: string
+type: entity_reference
 settings:
-  max_length: 255
-  case_sensitive: false
-  is_ascii: false
+  target_type: taxonomy_term
 module: core
 locked: false
 cardinality: 1

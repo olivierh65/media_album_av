@@ -171,7 +171,8 @@ class CreateAlbumForm extends FormBase {
     ];
 
     $media_caption_fields = $this->captionFields->getMediaCaptionFieldOptions($content_type);
-    $default_media_caption_key = $this->captionFields->resolveCaptionFieldKey($media_caption_fields, $grouping_defaults['media_caption_field'], CaptionFieldsProvider::SOURCE_MEDIA);
+    $default_media_caption_field = $grouping_defaults['media_caption_field'] ?: $this->albumConfig->getMediaCaptionField();
+    $default_media_caption_key = $this->captionFields->resolveCaptionFieldKey($media_caption_fields, $default_media_caption_field, CaptionFieldsProvider::SOURCE_MEDIA);
 
     $form['album_info']['media_caption_field'] = [
       '#type' => 'select',
@@ -267,6 +268,7 @@ class CreateAlbumForm extends FormBase {
 
     // Get configured vocabularies.
     $event_vocab = $this->albumConfig->getEventVocabulary();
+    $event_group_vocab = $this->albumConfig->getEventGroupVocabulary();
 
     // Event Taxonomy - Single column container.
     $form['taxonomy']['trees'] = [
@@ -305,6 +307,44 @@ class CreateAlbumForm extends FormBase {
           'id' => 'event-selected',
           'class' => ['taxonomy-selected-value'],
           'data-vocabulary-id' => $event_vocab,
+        ],
+      ];
+    }
+
+    // Event Group Taxonomy - Same vocabulary by default (event groups are
+    // the parent terms), but a dedicated vocabulary can be configured.
+    // Root terms must be selectable here, unlike the Event tree.
+    if ($event_group_vocab) {
+      $form['taxonomy']['trees']['event_group'] = [
+        '#type' => 'container',
+        '#tree' => TRUE,
+        '#attributes' => ['class' => ['form-group', 'taxonomy-inline-tree', 'taxonomy-column']],
+      ];
+
+      $form['taxonomy']['trees']['event_group']['title'] = [
+        '#type' => 'markup',
+        '#markup' => '<label>' . $this->t('Event Group') . '</label>',
+      ];
+
+      $form['taxonomy']['trees']['event_group']['tree'] = [
+        '#type' => 'container',
+        '#attributes' => [
+          'id' => 'taxonomy-tree-event-group',
+          'class' => ['taxonomy-inline-tree-container'],
+          'data-vocabulary-id' => $event_group_vocab,
+          'data-vocabulary-label' => 'Event Group',
+          'data-allow-root-selection' => 'true',
+          'data-max-depth' => '1',
+        ],
+      ];
+
+      $form['taxonomy']['trees']['event_group']['selected'] = [
+        '#type' => 'hidden',
+        '#default_value' => '',
+        '#attributes' => [
+          'id' => 'event-group-selected',
+          'class' => ['taxonomy-selected-value'],
+          'data-vocabulary-id' => $event_group_vocab,
         ],
       ];
     }
@@ -425,14 +465,19 @@ class CreateAlbumForm extends FormBase {
       // Get configured content type and vocabularies.
       $content_type = $this->albumConfig->getAlbumContentType();
       $event_vocab = $this->albumConfig->getEventVocabulary();
+      $event_group_vocab = $this->albumConfig->getEventGroupVocabulary();
       $directory_vocab = $this->albumConfig->getPreferredMediaDirectoryVocabulary();
 
       // Get the selected taxonomy terms from hidden fields.
       $event_selected = NULL;
+      $event_group_selected = NULL;
       $directory_selected = NULL;
 
       if ($event_vocab && isset($values['taxonomy']['trees']['event']['selected'])) {
         $event_selected = $values['taxonomy']['trees']['event']['selected'];
+      }
+      if ($event_group_vocab && isset($values['taxonomy']['trees']['event_group']['selected'])) {
+        $event_group_selected = $values['taxonomy']['trees']['event_group']['selected'];
       }
       if (isset($values['storage']['selected'])) {
         $directory_selected = $values['storage']['selected'];
@@ -440,9 +485,11 @@ class CreateAlbumForm extends FormBase {
 
       // Parse JSON if available, otherwise use old format (backward compatibility).
       $event_data = $this->parseHierarchyData($event_selected);
+      $event_group_data = $this->parseHierarchyData($event_group_selected);
       $directory_data = $this->parseHierarchyData($directory_selected);
 
       $event_id = $event_data['selected_id'];
+      $event_group_id = $event_group_data['selected_id'];
       $directory_selected = $directory_data['selected_id'];
 
       // Validate that we have selected terms if vocabularies are configured.
@@ -486,6 +533,13 @@ class CreateAlbumForm extends FormBase {
         ];
       }
 
+      if ($event_group_vocab && $event_group_id) {
+        $event_group_field = $this->albumConfig->getEventGroupField();
+        $node_data[$event_group_field] = [
+          'target_id' => $event_group_id,
+        ];
+      }
+
       if ($directory_selected) {
         $directory_field = $this->albumConfig->getDirectoryField();
         $node_data[$directory_field] = [
@@ -503,6 +557,16 @@ class CreateAlbumForm extends FormBase {
 
       $grouping_config_field = $this->getGroupingConfigField();
       $grouping_config_values = [];
+      // Apply the default grouping hierarchy configured in the album
+      // settings before the per-album caption/style options.
+      foreach ($this->albumConfig->getDefaultGroupingHierarchy() as $grouping_field_name) {
+        $grouping_config_values[] = [
+          'value' => json_encode([
+            'field' => $grouping_field_name,
+            'terms' => [],
+          ]),
+        ];
+      }
       if (!empty($values['album_info']['caption_field'])) {
         $grouping_config_values[] = [
           'value' => json_encode(['caption_field' => $values['album_info']['caption_field']]),

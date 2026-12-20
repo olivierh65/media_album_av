@@ -1,0 +1,9 @@
+uuid: 3e6c7c26-3826-4fbb-a6a5-40034d22b85f
+langcode: fr
+status: true
+dependencies: {  }
+name: 'Media Album AV Event Group'
+vid: media_album_av_event_group
+description: 'Event groups used to group events in albums'
+weight: 0
+new_revision: false

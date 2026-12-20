@@ -276,6 +276,16 @@
   function initializeTaxonomyTree(container, vocabularyId, vocabularyLabel) {
     const apiUrl =
       "/admin/content/media-album/taxonomy/" + vocabularyId + "/api"; // Keep for media_album_av specific modal
+    // Event Group needs to select parent/root terms. The Event and
+    // Directory trees keep their historical "root opens/closes only"
+    // behavior unless the caller explicitly opts in.
+    const allowRootSelection =
+      container.attr("data-allow-root-selection") === "true";
+    // 0 = unlimited. Event Group uses 1: flat list, no child terms.
+    const maxDepth = Number.parseInt(
+      container.attr("data-max-depth") || "0",
+      10,
+    );
 
     // Find the corresponding hidden field within the parent form element
     let selectedField = null;
@@ -342,7 +352,26 @@
         container.jstree({
           core: {
             data: data,
-            check_callback: true,
+            check_callback: function (operation, node, parent) {
+              if (
+                !maxDepth ||
+                !["move_node", "copy_node", "create_node"].includes(operation)
+              ) {
+                return true;
+              }
+              const tree = container.jstree(true);
+              // During the initial load the instance may not exist yet.
+              if (!tree) {
+                return true;
+              }
+              let parentDepth = 0;
+              let current = parent;
+              while (current && current.id !== "#") {
+                parentDepth++;
+                current = tree.get_node(current.parent);
+              }
+              return parentDepth + 1 <= maxDepth;
+            },
             themes: {
               name: "default",
               icons: true,
@@ -372,48 +401,62 @@
                 };
               }
 
-              // Regular nodes - show all options
-              const items = {
-                add: {
-                  label: Drupal.t("Add term"),
-                  icon: "fa fa-plus",
-                  action: function (obj) {
-                    openTermModal(
-                      "add",
-                      null,
-                      node.data.term_id,
-                      vocabularyId,
-                      vocabularyLabel,
-                      container,
-                    );
-                  },
+              // Regular nodes - always allow adding a term. When the
+              // maximum depth is reached, add a sibling at the same level
+              // instead of a child (Event Group: flat list).
+              const items = {};
+              const tree = container.jstree(true);
+              let nodeDepth = 1;
+              if (tree) {
+                nodeDepth = tree.get_path(node).length;
+              }
+              let addParentId = node.data.term_id;
+              if (maxDepth && nodeDepth >= maxDepth) {
+                const parentNode = tree ? tree.get_node(node.parent) : null;
+                addParentId =
+                  parentNode && parentNode.id !== "#"
+                    ? parentNode.data.term_id
+                    : 0;
+              }
+              items.add = {
+                label: Drupal.t("Add term"),
+                icon: "fa fa-plus",
+                action: function (obj) {
+                  openTermModal(
+                    "add",
+                    null,
+                    addParentId,
+                    vocabularyId,
+                    vocabularyLabel,
+                    container,
+                  );
                 },
-                edit: {
-                  label: Drupal.t("Edit term"),
-                  icon: "fa fa-edit",
-                  action: function (obj) {
-                    openTermModal(
-                      "edit",
-                      node.data.term_id,
-                      node.data.term_id,
-                      vocabularyId,
-                      vocabularyLabel,
-                      container,
-                    );
-                  },
+              };
+              items.edit = {
+                label: Drupal.t("Edit term"),
+                icon: "fa fa-edit",
+                action: function (obj) {
+                  openTermModal(
+                    "edit",
+                    node.data.term_id,
+                    node.data.term_id,
+                    vocabularyId,
+                    vocabularyLabel,
+                    container,
+                  );
                 },
-                delete: {
-                  label: Drupal.t("Delete term"),
-                  icon: "fa fa-trash",
-                  action: function (obj) {
-                    if (
-                      confirm(
-                        Drupal.t("Are you sure you want to delete this term?"),
-                      )
-                    ) {
-                      deleteTerm(node.data.term_id, container, vocabularyId);
-                    }
-                  },
+              };
+              items.delete = {
+                label: Drupal.t("Delete term"),
+                icon: "fa fa-trash",
+                action: function (obj) {
+                  if (
+                    confirm(
+                      Drupal.t("Are you sure you want to delete this term?"),
+                    )
+                  ) {
+                    deleteTerm(node.data.term_id, container, vocabularyId);
+                  }
                 },
               };
               return items;
@@ -454,7 +497,7 @@
             const parentId = node.parent;
 
             // Niveau 1 = parent est '#' (racine)
-            if (parentId === "#") {
+            if (parentId === "#" && !allowRootSelection) {
               // Annuler la sélection immédiatement
               tree.deselect_node(node);
 

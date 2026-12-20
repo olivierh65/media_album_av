@@ -185,6 +185,7 @@ class TaxonomyManagerController extends ControllerBase {
   private function isAllowedVocabulary(string $vocabulary_id): bool {
     $allowed = array_filter([
       $this->albumConfig->getEventVocabulary(),
+      $this->albumConfig->getEventGroupVocabulary(),
       $this->albumConfig->getPreferredMediaDirectoryVocabulary(),
     ]);
     return in_array($vocabulary_id, $allowed, TRUE);

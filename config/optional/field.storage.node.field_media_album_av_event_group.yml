@@ -4,14 +4,13 @@ status: true
 dependencies:
   module:
     - node
+    - taxonomy
 id: node.field_media_album_av_event_group
 field_name: field_media_album_av_event_group
 entity_type: node
-type: string
+type: entity_reference
 settings:
-  max_length: 255
-  case_sensitive: false
-  is_ascii: false
+  target_type: taxonomy_term
 module: core
 locked: false
 cardinality: 1

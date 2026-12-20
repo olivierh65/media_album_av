@@ -4,10 +4,9 @@ status: true
 dependencies:
   config:
     - field.field.media.media_album_av_photo.field_media_album_av_author
-    - field.field.media.media_album_av_photo.field_media_album_av_category
+    - field.field.media.media_album_av_photo.field_media_album_av_moment
     - field.field.media.media_album_av_photo.field_media_album_av_description
     - field.field.media.media_album_av_photo.field_media_album_av_event
-    - field.field.media.media_album_av_photo.field_media_album_av_event_group
     - field.field.media.media_album_av_photo.field_media_album_av_photo
     - field.field.media.media_album_av_photo.field_media_album_av_title
     - image.style.thumbnail
@@ -42,7 +41,7 @@ content:
       size: 60
       placeholder: ''
     third_party_settings: {  }
-  field_media_album_av_category:
+  field_media_album_av_moment:
     type: entity_reference_autocomplete
     weight: 7
     region: content
@@ -67,14 +66,6 @@ content:
     settings:
       match_operator: CONTAINS
       match_limit: 10
-      size: 60
-      placeholder: ''
-    third_party_settings: {  }
-  field_media_album_av_event_group:
-    type: string_textfield
-    weight: 26
-    region: content
-    settings:
       size: 60
       placeholder: ''
     third_party_settings: {  }

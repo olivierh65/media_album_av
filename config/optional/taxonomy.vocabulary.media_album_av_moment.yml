@@ -4,8 +4,8 @@ status: true
 dependencies: {  }
 _core:
   default_config_hash: CfO-mt4IwjS8UMfoWQaXhikL1ocB7IfGa3jo94L8M94
-name: 'Media Album AV Category'
-vid: media_album_av_category
-description: 'Media category'
+name: 'Media Album AV Moment'
+vid: media_album_av_moment
+description: 'Media moment'
 weight: 0
 new_revision: false

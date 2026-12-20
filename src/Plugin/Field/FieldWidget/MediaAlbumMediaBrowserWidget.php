@@ -34,6 +34,18 @@ class MediaAlbumMediaBrowserWidget extends EntityReferenceBrowserWidget {
   /**
    * {@inheritdoc}
    */
+  public function formElement(FieldItemListInterface $items, $delta, array $element, array &$form, FormStateInterface $form_state) {
+    $element = parent::formElement($items, $delta, $element, $form, $form_state);
+    // Keep the "Media" details collapsed by default on the album edit form.
+    if (($element['#type'] ?? NULL) === 'details') {
+      $element['#open'] = FALSE;
+    }
+    return $element;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function massageFormValues(array $values, array $form, FormStateInterface $form_state) {
     // Parent returns [['target_id' => $mid], ...] from the hidden target_id.
     $values = parent::massageFormValues($values, $form, $form_state);

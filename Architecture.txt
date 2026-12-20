@@ -7,8 +7,7 @@ erDiagram
     ALBUM }o--|| TAX_EVENEMENT : "lié à"
     ALBUM }o--|| TAX_GROUPE_EVENEMENT : "lié à"
     MEDIA }o--|| TAX_EVENEMENT : "lié à"
-    MEDIA }o--|| TAX_GROUPE_EVENEMENT : "lié à"
-    MEDIA }o--|| TAX_CATEGORIE : "classé dans"
+    MEDIA }o--|| TAX_MOMENT : "classé dans"
 
     ALBUM {
         int nid PK
@@ -32,8 +31,7 @@ erDiagram
         string bundle "image | video"
         string titre
         ref evenement FK "field partagé"
-        ref groupe_evenement FK "field partagé"
-        ref categorie FK
+        ref moment FK
         ref auteur FK
         file fichier
     }
@@ -49,7 +47,7 @@ erDiagram
         string nom
     }
 
-    TAX_CATEGORIE {
+    TAX_MOMENT {
         int tid PK
         string nom
     }
@@ -73,14 +71,12 @@ ALBUM
  │    (N-N, ordre géré par delta)
  │
  ├─ field_evenement ─────────────▶ TAX_EVENEMENT
- ├─ field_groupe_evenement ──────▶ TAX_GROUPE_EVENEMENT
  └─ auteurs (calculé) ───────────▶ USER (agrégé depuis MEDIA)
 
 MEDIA
  ├─ uid (créé par) ──────────────▶ USER
  ├─ field_evenement ─────────────▶ TAX_EVENEMENT
- ├─ field_groupe_evenement ──────▶ TAX_GROUPE_EVENEMENT
- └─ field_categorie ─────────────▶ TAX_CATEGORIE
+ └─ field_moment ────────────────▶ TAX_MOMENT
 
 🗂️ Structure des entités
 🧾 ALBUM (node)
@@ -113,8 +109,7 @@ MEDIA
 - titre
 - uid (auteur)
 - field_evenement (FK)
-- field_groupe_evenement (FK)
-- field_categorie (FK)
+- field_moment (FK)
 - fichier (image / video)
 
 🏷️ TAXONOMIES
@@ -127,7 +122,7 @@ TAX_GROUPE_EVENEMENT
 - tid (PK)
 - nom
 
-TAX_CATEGORIE
+TAX_MOMENT
 - tid (PK)
 - nom
 

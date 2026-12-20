@@ -8,6 +8,7 @@ use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperInterface;
+use Drupal\Component\Utility\Html;
 use Drupal\media_album_av\Service\AlbumConfigService;
 use Drupal\media_album_av_common\Service\CaptionFieldsProvider;
 
@@ -148,9 +149,8 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     // the rows is the grouping order (level 1 first).
     $grouping_field_options = ['' => '- ' . $this->t('None') . ' -'];
     try {
-      foreach (\Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')->getAllTaxonomies() as $taxonomy) {
-        $grouping_field_options[$taxonomy['prefixed_field']] = $taxonomy['label'];
-      }
+      $grouping_field_options += \Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')
+        ->getGroupingFieldOptions(FALSE);
     }
     catch (\Throwable $e) {
       \Drupal::logger('media_album_av')->warning('Unable to load grouping field options: @message', ['@message' => $e->getMessage()]);
@@ -185,6 +185,65 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
         '#default_value' => $default_hierarchy[$delta] ?? '',
       ];
     }
+
+    // Multi-album grouping: used when more than one album is displayed.
+    // Only taxonomies (album/media fields + [G] global entries) are listed;
+    // the term order of each level is stored with the hierarchy.
+    $multi_album_options = ['' => '- ' . $this->t('None') . ' -'];
+    try {
+      $multi_album_options += \Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')
+        ->getGroupingFieldOptions(TRUE, FALSE);
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('media_album_av')->warning('Unable to load multi-album taxonomy options: @message', ['@message' => $e->getMessage()]);
+    }
+
+    $multi_album_hierarchy = $config->get('multi_album_grouping_hierarchy') ?? [];
+    $form['grouping']['multi_album'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Multi-album grouping'),
+      '#open' => FALSE,
+    ];
+    $form['grouping']['multi_album']['help'] = [
+      '#markup' => '<p>' . $this->t('Hierarchy used when several albums are displayed. Drag the terms to set their display order. Global taxonomies [G] contain all terms of their vocabulary.') . '</p>',
+    ];
+    $form['grouping']['multi_album']['levels'] = [
+      '#tree' => TRUE,
+    ];
+    for ($delta = 0; $delta < $max_levels; $delta++) {
+      $stored_row = is_array($multi_album_hierarchy[$delta] ?? NULL) ? $multi_album_hierarchy[$delta] : [];
+      $stored_field = (string) ($stored_row['field'] ?? '');
+      $current_field = (string) $form_state->getValue(
+        ['grouping', 'multi_album', 'levels', $delta, 'field'],
+        $stored_field
+      );
+      $submitted_order = $form_state->getValue(
+        ['grouping', 'multi_album', 'levels', $delta, 'terms', 'order']
+      );
+      if ($current_field === $stored_field) {
+        $stored_terms = $submitted_order !== NULL
+          ? $this->parseTermOrder((string) $submitted_order)
+          : (array) ($stored_row['terms'] ?? []);
+      }
+      else {
+        // Champ changé : l'ancien ordre ne s'applique plus.
+        $stored_terms = [];
+      }
+
+      $form['grouping']['multi_album']['levels'][$delta]['field'] = [
+        '#type' => 'select',
+        '#title' => $this->t('Level @level', ['@level' => $delta + 1]),
+        '#options' => $multi_album_options,
+        '#default_value' => $current_field,
+        '#ajax' => [
+          'callback' => [static::class, 'updateMultiAlbumTermsAjax'],
+          'wrapper' => 'mav-multi-album-terms-' . $delta,
+          'event' => 'change',
+        ],
+      ];
+      $form['grouping']['multi_album']['levels'][$delta]['terms'] = $this->buildMultiAlbumTermOrderElement($delta, $current_field, $stored_terms);
+    }
+    $form['#attached']['library'][] = 'media_album_av/multi-album-hierarchy';
 
     // ==========================================
     // 1b. ALBUM CREATION SETTINGS
@@ -750,6 +809,132 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
   }
 
   /**
+   * Build the draggable term order list for one multi-album level.
+   *
+   * @param int $delta
+   *   Level delta (0-based).
+   * @param string $field
+   *   Prefixed grouping field (global:vid, node:xxx, media:yyy).
+   * @param array $stored_terms
+   *   Previously stored term IDs (order).
+   *
+   * @return array
+   *   Form element (container with hidden order + draggable list).
+   */
+  protected function buildMultiAlbumTermOrderElement(int $delta, string $field, array $stored_terms): array {
+    $element = [
+      '#type' => 'container',
+      '#attributes' => [
+        'id' => 'mav-multi-album-terms-' . $delta,
+        'class' => ['mav-multi-album-terms'],
+      ],
+    ];
+    if ($field === '') {
+      $element['empty'] = [
+        '#markup' => '<em>' . $this->t('Select a taxonomy to configure its term order.') . '</em>',
+      ];
+      return $element;
+    }
+
+    $taxo = $this->getTaxonomyDefinition($field);
+    if (!$taxo || empty($taxo['is_taxonomy'])) {
+      $element['empty'] = [
+        '#markup' => '<em>' . $this->t('This field is not a taxonomy.') . '</em>',
+      ];
+      return $element;
+    }
+
+    $weights = [];
+    foreach (array_values($stored_terms) as $weight => $tid) {
+      $weights[(string) (int) $tid] = $weight;
+    }
+    try {
+      $terms = \Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')
+        ->getTerms($field, (array) ($taxo['vocabularies'] ?? []), $weights, NULL);
+    }
+    catch (\Throwable) {
+      $terms = [];
+    }
+
+    $order_id = 'mav-term-order-' . $delta;
+    $element['order'] = [
+      '#type' => 'hidden',
+      '#id' => $order_id,
+      '#attributes' => ['id' => $order_id],
+      '#value' => implode(',', array_map(static fn($term) => (int) $term['id'], $terms)),
+    ];
+
+    $items = '';
+    foreach ($terms as $term) {
+      $label = Html::escape((string) ($term['label'] ?? ''));
+      $vid = Html::escape((string) ($term['vid'] ?? ''));
+      $items .= '<li class="mav-term-item" data-tid="' . (int) $term['id'] . '">'
+        . '<span class="mav-term-handle" aria-hidden="true">⠿</span>'
+        . '<span class="mav-term-label">' . $label . '</span>'
+        . ($vid !== '' ? '<span class="mav-term-vid">' . $vid . '</span>' : '')
+        . '</li>';
+    }
+    if ($items === '') {
+      $element['list'] = [
+        '#markup' => '<em>' . $this->t('No term in this taxonomy.') . '</em>',
+      ];
+      return $element;
+    }
+    $element['list'] = [
+      '#markup' => '<ul class="mav-term-list" data-order-id="' . Html::escape($order_id) . '">' . $items . '</ul>',
+    ];
+    return $element;
+  }
+
+  /**
+   * Find a grouping taxonomy definition by prefixed field.
+   */
+  protected function getTaxonomyDefinition(string $field): ?array {
+    try {
+      foreach (\Drupal::service('media_album_av_common.taxonomy_hierarchy_provider')
+        ->getGroupingTaxonomies(TRUE) as $taxo) {
+        if (($taxo['prefixed_field'] ?? '') === $field) {
+          return $taxo;
+        }
+      }
+    }
+    catch (\Throwable) {
+    }
+    return NULL;
+  }
+
+  /**
+   * Parse a comma-separated term order.
+   *
+   * @return int[]
+   */
+  protected function parseTermOrder(string $raw): array {
+    $tids = [];
+    foreach (explode(',', $raw) as $part) {
+      $part = trim($part);
+      if ($part === '') {
+        continue;
+      }
+      $tid = (int) $part;
+      if (!in_array($tid, $tids, TRUE)) {
+        $tids[] = $tid;
+      }
+    }
+    return $tids;
+  }
+
+  /**
+   * AJAX callback: rebuild the term order list of a multi-album level.
+   */
+  public static function updateMultiAlbumTermsAjax(array &$form, FormStateInterface $form_state): array {
+    $trigger = $form_state->getTriggeringElement() ?? [];
+    $parents = $trigger['#array_parents'] ?? [];
+    $delta = count($parents) >= 2 ? (int) $parents[count($parents) - 2] : 0;
+    return $form['grouping']['multi_album']['levels'][$delta]['terms']
+      ?? $form['grouping']['multi_album'];
+  }
+
+  /**
    * {@inheritdoc}
    *
    * @param array<string, mixed> $form
@@ -771,6 +956,51 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       }
     }
     $config->set('default_grouping_hierarchy', $default_hierarchy);
+
+    // Multi-album grouping hierarchy + term order.
+    $multi_hierarchy = [];
+    foreach ($values['grouping']['multi_album']['levels'] ?? [] as $row) {
+      $field = trim((string) ($row['field'] ?? ''));
+      if ($field === '') {
+        continue;
+      }
+      $taxo = $this->getTaxonomyDefinition($field);
+      $vids = array_values((array) ($taxo['vocabularies'] ?? []));
+      $is_taxonomy = !empty($taxo['is_taxonomy']);
+      $allowed = [0 => TRUE];
+      if ($is_taxonomy) {
+        try {
+          $provider = \Drupal::service('media_album_av_common.taxonomy_hierarchy_provider');
+          foreach ($vids as $vid) {
+            foreach ($provider->getAllTermIds((string) $vid) as $tid) {
+              $allowed[(int) $tid] = TRUE;
+            }
+          }
+        }
+        catch (\Throwable) {
+        }
+      }
+      $terms = [];
+      if ($is_taxonomy) {
+        foreach ($this->parseTermOrder((string) ($row['terms']['order'] ?? '')) as $tid) {
+          if (isset($allowed[(int) $tid]) && !in_array((int) $tid, $terms, TRUE)) {
+            $terms[] = (int) $tid;
+          }
+        }
+        // Complète avec les termes non listés (nouveaux termes, Non classé).
+        foreach (array_keys($allowed) as $tid) {
+          if (!in_array((int) $tid, $terms, TRUE)) {
+            $terms[] = (int) $tid;
+          }
+        }
+      }
+      $multi_hierarchy[] = [
+        'field' => $field,
+        'vocabularies' => $vids,
+        'terms' => $terms,
+      ];
+    }
+    $config->set('multi_album_grouping_hierarchy', $multi_hierarchy);
 
     // Save album settings.
     $config->set('album_content_type', $values['album']['album_content_type']);

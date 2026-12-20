@@ -1,0 +1,54 @@
+.mav-multi-album-terms {
+  margin: 0.5rem 0 1rem 0;
+}
+
+.mav-term-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.mav-term-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid #eee;
+  background: #fff;
+  cursor: default;
+}
+
+.mav-term-item:last-child {
+  border-bottom: 0;
+}
+
+.mav-term-handle {
+  cursor: grab;
+  color: #777;
+  user-select: none;
+}
+
+.mav-term-label {
+  flex: 1;
+}
+
+.mav-term-vid {
+  font-size: 0.8em;
+  color: #666;
+  background: #f2f2f2;
+  border-radius: 3px;
+  padding: 0 0.35rem;
+}
+
+.mav-term-ghost {
+  opacity: 0.4;
+}
+
+.mav-term-chosen {
+  background: #eef5ff;
+}

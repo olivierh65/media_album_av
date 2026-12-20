@@ -47,6 +47,25 @@ media_album_av.settings:
       sequence:
         type: string
         label: 'Prefixed grouping field'
+    multi_album_grouping_hierarchy:
+      type: sequence
+      label: 'Multi-album grouping hierarchy'
+      sequence:
+        type: mapping
+        mapping:
+          field:
+            type: string
+            label: 'Prefixed grouping field (global:vid, node:xxx, media:yyy)'
+          vocabularies:
+            type: sequence
+            label: 'Taxonomy vocabularies'
+            sequence:
+              type: string
+          terms:
+            type: sequence
+            label: 'Ordered term IDs'
+            sequence:
+              type: integer
     caption_field:
       type: string
       label: 'Caption field'

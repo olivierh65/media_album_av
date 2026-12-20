@@ -85,3 +85,15 @@ dashboard:
     - core/drupal.ajax
     - core/drupal.dialog.ajax
     - core/jquery.ui.dialog
+
+multi-album-hierarchy:
+  version: 1.0
+  css:
+    theme:
+      css/multi-album-hierarchy.css: {}
+  js:
+    js/multi-album-hierarchy.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
+    - media_album_av_common/sortablejs

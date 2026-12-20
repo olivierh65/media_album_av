@@ -323,7 +323,10 @@
   }
 
   function renderTermsIntoCard(card, root, terms) {
-    var field = card.getAttribute('data-ghui-field') || '';
+    // Champ PRÉFIXÉ (node:xxx / media:yyy / global:vid) : deux champs
+    // homonymes album + média ne doivent pas partager la même liste.
+    var field = card.getAttribute('data-ghui-prefixed')
+      || card.getAttribute('data-ghui-field') || '';
     var old = card.querySelector('[data-ghui-terms]');
     if (old) {
       old.parentNode.removeChild(old);
@@ -338,7 +341,8 @@
     // que le widget Drupal) ; en attendant, affiche un placeholder.
     card.classList.remove('ghui-level--pool');
     var header = card.querySelector('.ghui-level__header');
-    var field = card.getAttribute('data-ghui-field') || '';
+    var field = card.getAttribute('data-ghui-prefixed')
+      || card.getAttribute('data-ghui-field') || '';
     var title = card.querySelector('.ghui-level__title');
     // Bulle "Level N" (absente des cartes du réservoir) : la recréer.
     if (title && !card.querySelector('.ghui-level__badge')) {

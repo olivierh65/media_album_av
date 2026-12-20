@@ -59,10 +59,25 @@ class AlbumDirectoryBrowser extends DirectoryBrowser {
    */
   public function getForm(array &$original_form, FormStateInterface $form_state, array $additional_widget_parameters) {
     // Resolve album context: explicit widget parameters first (set by our
-    // hook_form_alter when it runs in time), then fallback to original_path
-    // query (?original_path=/node/123/edit) passed by the modal display.
+    // hook_form_alter when it runs in time), then widget_context passed by
+    // the entity browser element, then fallback to original_path query
+    // (?original_path=/node/123/edit) passed by the modal display.
     $album_id = $additional_widget_parameters['album_id'] ?? NULL;
     $album_directory_tid = $additional_widget_parameters['album_directory_tid'] ?? NULL;
+
+    // Standard entity browser element API: #widget_context is persisted in
+    // the selection storage and survives AJAX requests. Used by the
+    // light-table "add existing media" form, where the current URL has no
+    // album node (so original_path cannot resolve it).
+    $widget_context = $form_state->get(['entity_browser', 'widget_context']);
+    if (is_array($widget_context)) {
+      if ($album_id === NULL && !empty($widget_context['album_id'])) {
+        $album_id = (int) $widget_context['album_id'];
+      }
+      if ($album_directory_tid === NULL && !empty($widget_context['album_directory_tid'])) {
+        $album_directory_tid = (int) $widget_context['album_directory_tid'];
+      }
+    }
 
     if ($album_id === NULL) {
       $album_id = $this->resolveAlbumIdFromRequest();

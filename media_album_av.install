@@ -1851,3 +1851,74 @@ function media_album_av_update_10316(): string {
     '@count' => $migrated,
   ]);
 }
+
+/**
+ * Creates the Video check field on the video media bundle when missing.
+ *
+ * The field is shipped in config/optional, which is only installed on a
+ * fresh install when its dependencies are already met. Existing sites
+ * therefore never received it; this update creates the storage and the
+ * field instance idempotently.
+ */
+function media_album_av_update_10317(): string {
+  $entity_type = 'media';
+  $bundle = 'media_album_av_video';
+  $field_name = 'field_media_album_av_video_check';
+
+  if (!\Drupal::moduleHandler()->moduleExists('options')) {
+    return t('The options module is required to create @field; nothing done.', ['@field' => $field_name]);
+  }
+  if (!MediaType::load($bundle)) {
+    return t('Media type @bundle not found; @field not created.', [
+      '@bundle' => $bundle,
+      '@field' => $field_name,
+    ]);
+  }
+
+  $messages = [];
+  $storage = FieldStorageConfig::loadByName($entity_type, $field_name);
+  if (!$storage) {
+    $storage = FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'type' => 'boolean',
+      'cardinality' => 1,
+      'translatable' => FALSE,
+      'locked' => FALSE,
+      'persist_with_no_fields' => FALSE,
+      'custom_storage' => FALSE,
+      'settings' => [],
+    ]);
+    $storage->save();
+    $messages[] = t('Created field storage @id.', ['@id' => $storage->id()]);
+  }
+  else {
+    $messages[] = t('Field storage @id already exists.', ['@id' => $storage->id()]);
+  }
+
+  $field = FieldConfig::loadByName($entity_type, $bundle, $field_name);
+  if (!$field) {
+    $field = FieldConfig::create([
+      'field_storage' => $storage,
+      'bundle' => $bundle,
+      'label' => 'Video check',
+      'description' => 'Diagnostic vidéo passé (faststart / lisibilité navigateur vérifiés).',
+      'required' => FALSE,
+      'translatable' => FALSE,
+      'default_value' => [
+        ['value' => 0],
+      ],
+      'settings' => [
+        'on_label' => 'Vérifié',
+        'off_label' => 'À vérifier',
+      ],
+    ]);
+    $field->save();
+    $messages[] = t('Created field @id.', ['@id' => $field->id()]);
+  }
+  else {
+    $messages[] = t('Field @id already exists.', ['@id' => $field->id()]);
+  }
+
+  return implode(' ', array_map('strval', $messages));
+}

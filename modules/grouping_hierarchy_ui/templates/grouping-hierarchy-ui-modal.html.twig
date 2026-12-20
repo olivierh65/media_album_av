@@ -39,7 +39,7 @@
               <button type="button" class="ghui-level__remove" data-ghui-remove title="{{ 'Retirer ce niveau'|t }}" aria-label="{{ 'Retirer ce niveau'|t }}">×</button>
             </header>
 
-            <ul class="ghui-terms" data-ghui-terms data-ghui-field="{{ level.field_id }}">
+            <ul class="ghui-terms" data-ghui-terms data-ghui-field="{{ level.prefixed_field|default(level.field_id) }}">
               {% for term in level.terms %}
                 <li class="ghui-term" data-ghui-term-id="{{ term.id }}" data-ghui-vid="{{ term.vid }}">
                   <span class="ghui-term__handle" aria-hidden="true">⠿</span>

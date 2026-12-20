@@ -41,3 +41,4 @@ default_grouping_hierarchy:
   - 'node:field_media_album_av_event_group'
   - 'node:field_media_album_av_event'
   - 'media:field_media_album_av_moment'
+multi_album_grouping_hierarchy: []

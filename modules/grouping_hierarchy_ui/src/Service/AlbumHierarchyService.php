@@ -130,17 +130,18 @@ class AlbumHierarchyService {
    * as a level.
    *
    * @param array $used_fields
-   *   Bare field_ids already used as levels.
+   *   Champs préfixés (node:xxx, media:yyy) déjà utilisés.
    *
    * @return array
    *   List of ['field_id', 'prefixed_field', 'label', 'source',
    *   'vocabularies'].
    */
   public function buildTaxonomyPool(array $used_fields = []): array {
-    // Délègue au provider (source unique), filtre les champs déjà utilisés.
+    // Délègue au provider (source unique), filtre les champs déjà utilisés
+    // par champ préfixé (évite la collision node/media homonymes).
     $pool = [];
     foreach ($this->provider()->getAllTaxonomies() as $taxo) {
-      if (isset($used_fields[$taxo['field_id']])) {
+      if (isset($used_fields[$taxo['prefixed_field']])) {
         continue;
       }
       // Compat historique : pas de termes dans le pool "léger".

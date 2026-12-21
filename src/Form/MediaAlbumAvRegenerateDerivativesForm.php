@@ -15,6 +15,7 @@ namespace Drupal\media_album_av\Form;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
   use Drupal\Core\Url;
+  use Drupal\file\FileInterface;
   use Symfony\Component\DependencyInjection\ContainerInterface;
   use Symfony\Component\HttpFoundation\RedirectResponse;
 
@@ -309,7 +310,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     // available; without media_album_s3 there is no video thumbnail
     // generator, so the step is skipped with a warning).
     if (!empty($style_ids) && $this->videoThumbnailGenerator !== NULL) {
-      $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force]);
+      $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force, $style_ids]);
     }
     elseif (!empty($style_ids)) {
       $this->messenger()->addWarning($this->t('Video thumbnail regeneration skipped: media_album_s3 is not enabled.'));
@@ -391,6 +392,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
                 if ($source_uri && StreamWrapperManager::getScheme($source_uri) === 'albumav') {
                   $video_files[$file->id()] = [
                     'fid' => $file->id(),
+                    'mid' => (int) $media->id(),
                     'uri' => $source_uri,
                     'filename' => $file->getFilename(),
                     'album_id' => (int) $nid,
@@ -560,8 +562,15 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
 
   /**
    * Batch operation: regenerate video thumbnails.
+   *
+   * @param bool $force
+   *   Whether existing thumbnails and derivatives must be replaced.
+   * @param string[] $style_ids
+   *   The image style IDs to generate for the thumbnails.
+   * @param array $context
+   *   The batch context.
    */
-  public function regenerateVideoThumbnailsBatch(bool $force, array &$context): void {
+  public function regenerateVideoThumbnailsBatch(bool $force, array $style_ids, array &$context): void {
     if ($this->videoThumbnailGenerator === NULL) {
       $context['finished'] = 1;
       return;
@@ -623,6 +632,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
         $file = $this->videoThumbnailGenerator->generateThumbnail($source_uri, $album_id);
         if ($file) {
           $context['sandbox']['generated']++;
+          // The generator only writes the PNG: assign it to the media and
+          // build the requested image style derivatives, like photos.
+          $this->saveVideoThumbnailDerivatives($file, $video_file, $style_ids, $force);
         }
         else {
           $context['sandbox']['errors']++;
@@ -658,6 +670,64 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     }
     else {
       $context['finished'] = $context['sandbox']['progress'] / $total;
+    }
+  }
+
+  /**
+   * Assigns a generated video thumbnail to its media and builds derivatives.
+   *
+   * @param \Drupal\file\FileInterface $file
+   *   The generated thumbnail file.
+   * @param array<string, mixed> $video_file
+   *   The collected video entry (mid, album_id, ...).
+   * @param string[] $style_ids
+   *   The image style IDs to generate for the thumbnail.
+   * @param bool $force
+   *   Whether existing derivatives must be replaced.
+   */
+  protected function saveVideoThumbnailDerivatives(FileInterface $file, array $video_file, array $style_ids, bool $force): void {
+    $album_id = isset($video_file['album_id']) ? (int) $video_file['album_id'] : NULL;
+    $mid = (int) ($video_file['mid'] ?? 0);
+
+    // Point the media thumbnail to the generated PNG so the light table and
+    // the galleries display it instead of Drupal's generic video icon.
+    if ($mid > 0) {
+      $media = $this->entityTypeManager->getStorage('media')->load($mid);
+      if ($media && $media->hasField('thumbnail') && (int) ($media->get('thumbnail')->target_id ?? 0) !== (int) $file->id()) {
+        $media->set('thumbnail', ['target_id' => (int) $file->id()]);
+        $media->save();
+      }
+    }
+
+    foreach ($style_ids as $style_id) {
+      $style = ImageStyle::load($style_id);
+      if (!$style) {
+        continue;
+      }
+      $derivative_uri = $this->derivativePlacement->getDerivativeUri($style, $file->getFileUri(), $album_id);
+      if ($force && file_exists($derivative_uri)) {
+        try {
+          \Drupal::service('file_system')->delete($derivative_uri);
+        }
+        catch (\Exception $e) {
+          // Best-effort cleanup only.
+        }
+      }
+      try {
+        if ($this->derivativeGenerator !== NULL) {
+          $this->derivativeGenerator->generate($style, $file->getFileUri(), $derivative_uri);
+        }
+        else {
+          $style->createDerivative($file->getFileUri(), $derivative_uri);
+        }
+      }
+      catch (\Throwable $e) {
+        \Drupal::logger('media_album_av')->error('Error generating @style derivative for video thumbnail @uri: @message', [
+          '@style' => $style_id,
+          '@uri' => $file->getFileUri(),
+          '@message' => $e->getMessage(),
+        ]);
+      }
     }
   }
 

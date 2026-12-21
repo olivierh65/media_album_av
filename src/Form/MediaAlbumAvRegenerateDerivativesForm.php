@@ -238,6 +238,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
         foreach ([
           $service->getNodeImageStyleConfig($album, FALSE),
           $service->getNodeThumbnailStyleConfig($album, FALSE),
+          $service->getNodeLightTableStyleConfig($album, FALSE),
         ] as $style_id) {
           if (is_string($style_id) && $style_id !== '' && ImageStyle::load($style_id)) {
             $ids[$style_id] = TRUE;
@@ -246,7 +247,7 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       }
       else {
         // Fallback without av_common: dedicated fields only.
-        foreach (['field_mav_image_style', 'field_mav_thumbnail_style'] as $field_name) {
+        foreach (['field_mav_image_style', 'field_mav_thumbnail_style', 'field_mav_light_table_style'] as $field_name) {
           if ($album->hasField($field_name) && !$album->get($field_name)->isEmpty()) {
             $style_id = (string) $album->get($field_name)->value;
             if ($style_id !== '' && ImageStyle::load($style_id)) {

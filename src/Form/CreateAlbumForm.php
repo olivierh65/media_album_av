@@ -212,6 +212,20 @@ class CreateAlbumForm extends FormBase {
       '#description' => $this->t('Derivative used for thumbnails in the album carousel/grid.'),
     ];
 
+    $default_light_table_style = $grouping_defaults['light_table_style'] ?? $this->albumConfig->getPreferredLightTableStyle() ?: 'large';
+    if (!isset($image_style_options[$default_light_table_style])) {
+      $default_light_table_style = '';
+    }
+
+    $form['album_info']['light_table_style'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Light table image style'),
+      '#options' => ['' => $this->t('- None -')] + $image_style_options,
+      '#default_value' => $default_light_table_style,
+      '#required' => FALSE,
+      '#description' => $this->t('Derivative used for thumbnails in the media light table. A single image is loaded for every zoom level.'),
+    ];
+
     // ==========================================
     // 1b. MEDIA STORAGE (per album)
     // ==========================================
@@ -585,6 +599,11 @@ class CreateAlbumForm extends FormBase {
       if (array_key_exists('thumbnail_style', $values['album_info'])) {
         $grouping_config_values[] = [
           'value' => json_encode(['thumbnail_style' => $values['album_info']['thumbnail_style'] ?? '']),
+        ];
+      }
+      if (array_key_exists('light_table_style', $values['album_info'])) {
+        $grouping_config_values[] = [
+          'value' => json_encode(['light_table_style' => $values['album_info']['light_table_style'] ?? '']),
         ];
       }
       if (!empty($grouping_config_values)) {

@@ -1949,3 +1949,60 @@ function media_album_av_update_10318(): string {
     '@grouping' => $media_weight,
   ]);
 }
+
+/**
+ * Rétablit l'ordre d'origine du formulaire album.
+ *
+ * Le style light table est désormais rendu hors du widget de groupement, sous
+ * le champ Media : le widget de groupement doit donc redevenir le premier.
+ */
+function media_album_av_update_10319(): string {
+  $config = \Drupal::configFactory()->getEditable('core.entity_form_display.node.media_album_av.default');
+  $media_weight = $config->get('content.field_media_album_av_media.weight');
+  $grouping_weight = $config->get('content.field_media_album_av_grouping.weight');
+
+  // Ne rien faire si l'ordre attendu est déjà en place.
+  if (!is_int($media_weight) || !is_int($grouping_weight) || $grouping_weight <= $media_weight) {
+    return (string) t('Album form display already in the expected order.');
+  }
+
+  $config
+    ->set('content.field_media_album_av_media.weight', $grouping_weight)
+    ->set('content.field_media_album_av_grouping.weight', $media_weight)
+    ->save();
+
+  return (string) t('Restored the grouping widget above the Media field (media weight @media, grouping weight @grouping).', [
+    '@media' => $grouping_weight,
+    '@grouping' => $media_weight,
+  ]);
+}
+
+/**
+ * Place les styles lightbox et carrousel sous le style light table.
+ *
+ * Le style light table est rendu par le formulaire album juste après le champ
+ * Media (poids 9), ces deux champs doivent donc passer en 10 et 11.
+ */
+function media_album_av_update_10320(): string {
+  $config = \Drupal::configFactory()->getEditable('core.entity_form_display.node.media_album_av.default');
+  $weights = [
+    'field_mav_image_style' => 10,
+    'field_mav_thumbnail_style' => 11,
+  ];
+  $changed = [];
+  foreach ($weights as $field_name => $weight) {
+    $current = $config->get('content.' . $field_name . '.weight');
+    if ($current === NULL || (int) $current >= $weight) {
+      continue;
+    }
+    $config->set('content.' . $field_name . '.weight', $weight);
+    $changed[] = $field_name;
+  }
+  if ($changed) {
+    $config->save();
+  }
+
+  return (string) t('Album form display weights updated: @fields', [
+    '@fields' => $changed ? implode(', ', $changed) : t('none'),
+  ]);
+}

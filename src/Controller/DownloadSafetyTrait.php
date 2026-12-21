@@ -58,4 +58,30 @@ trait DownloadSafetyTrait {
     return str_starts_with($realpath, $root);
   }
 
+  /**
+   * Maps a legacy image-style target of a generated thumbnail.
+   *
+   * Image style derivatives of generated video/media thumbnails used to be
+   * written by the image system to
+   * private://styles/{style}/private/albumav_thumbnails/{path}. They now live
+   * in the homogeneous layout
+   * private://albumav_thumbnails/styles/{style}/{path} (see
+   * DerivativePlacementService), while already rendered URLs keep the old
+   * path.
+   *
+   * @param string $target
+   *   Raw ?file= value.
+   *
+   * @return string|null
+   *   The homogenized target, or NULL when the target is not a generated
+   *   thumbnail derivative.
+   */
+  public static function relocateThumbnailDerivativeTarget(string $target): ?string {
+    if (!preg_match('#^styles/([A-Za-z0-9_]+)/private/albumav_thumbnails/(.+)$#', $target, $matches)) {
+      return NULL;
+    }
+    $relocated = 'albumav_thumbnails/styles/' . $matches[1] . '/' . $matches[2];
+    return self::isSafeFileTarget($relocated) ? $relocated : NULL;
+  }
+
 }

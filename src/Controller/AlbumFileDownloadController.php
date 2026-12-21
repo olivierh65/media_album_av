@@ -28,6 +28,15 @@ class AlbumFileDownloadController extends FileDownloadController {
   public function download(Request $request, $scheme = 'private'): Response {
     $target = $request->query->get('file');
 
+    // Generated thumbnails and their derivatives share one storage layout
+    // (albumav_thumbnails/styles/{style}/...). Already rendered URLs still
+    // point to the image system path: map them before any access check so
+    // the request is served from the homogeneous location.
+    if (is_string($target) && ($relocated = self::relocateThumbnailDerivativeTarget($target)) !== NULL) {
+      $request->query->set('file', $relocated);
+      $target = $relocated;
+    }
+
     $n_id = $request->query->get('n_id');
     $m_id = $request->query->get('m_id');
 

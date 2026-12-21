@@ -123,3 +123,7 @@ media_album_av.settings:
       type: integer
       label: 'Secure download token TTL (seconds)'
       default: 3600
+    upload_chunk_size_mb:
+      type: integer
+      label: 'Upload chunk size (MB)'
+      default: 2

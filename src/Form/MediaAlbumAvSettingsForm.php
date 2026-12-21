@@ -8,6 +8,7 @@ use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperInterface;
+use Drupal\Component\Utility\Bytes;
 use Drupal\Component\Utility\Html;
 use Drupal\media_album_av\Service\AlbumConfigService;
 use Drupal\media_album_av_common\Service\CaptionFieldsProvider;
@@ -475,7 +476,30 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // ==========================================
-    // 1e. VIDEO (encodeur + diagnostic)
+    // 1e. UPLOAD (chunk size)
+    // ==========================================
+    $form['upload'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Upload'),
+      '#group' => 'tabs',
+      '#open' => FALSE,
+    ];
+
+    $form['upload']['upload_chunk_size_mb'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Chunk size (MB)'),
+      '#description' => $this->t('Files are sent in chunks of this size. Larger chunks mean fewer HTTP requests (faster for big files) but each request must stay below the PHP limits. Current server limits: upload_max_filesize @upload, post_max_size @post.', [
+        '@upload' => ini_get('upload_max_filesize') ?: '-',
+        '@post' => ini_get('post_max_size') ?: '-',
+      ]),
+      '#default_value' => $config->get('upload_chunk_size_mb') ?? 2,
+      '#min' => 1,
+      '#max' => 64,
+      '#required' => TRUE,
+    ];
+
+    // ==========================================
+    // 1f. VIDEO (encodeur + diagnostic)
     // ==========================================
     $form['video'] = [
       '#type' => 'details',
@@ -941,6 +965,36 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
    *
    * @param array<string, mixed> $form
    */
+  public function validateForm(array &$form, FormStateInterface $form_state): void {
+    $chunk_mb = (int) $form_state->getValue(['upload', 'upload_chunk_size_mb']);
+    if ($chunk_mb <= 0) {
+      return;
+    }
+    $limit = PHP_INT_MAX;
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+      $raw = ini_get($setting);
+      if ($raw === FALSE || $raw === '') {
+        continue;
+      }
+      $bytes = Bytes::toNumber($raw);
+      // 0 means "no limit" for post_max_size.
+      if ($bytes > 0) {
+        $limit = min($limit, $bytes);
+      }
+    }
+    if ($limit !== PHP_INT_MAX && $chunk_mb * 1024 * 1024 >= $limit) {
+      $form_state->setErrorByName('upload][upload_chunk_size_mb', $this->t('The chunk size must be smaller than the PHP limits (upload_max_filesize @upload, post_max_size @post).', [
+        '@upload' => ini_get('upload_max_filesize') ?: '-',
+        '@post' => ini_get('post_max_size') ?: '-',
+      ]));
+    }
+  }
+
+  /**
+   * {@inheritdoc}
+   *
+   * @param array<string, mixed> $form
+   */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $config = $this->config('media_album_av.settings');
     $values = $form_state->getValues();
@@ -1019,6 +1073,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));
     $config->set('secure_token_ttl', max(60, min(86400, (int) ($values['security']['secure_token_ttl'] ?? 3600))));
+    $config->set('upload_chunk_size_mb', max(1, min(64, (int) ($values['upload']['upload_chunk_size_mb'] ?? 2))));
     $config->set('video_encoder', $values['video']['video_encoder'] ?? 'auto');
     $allowed_levels = ['debug', 'info', 'notice', 'warning', 'error', 'none'];
     $log_levels = [];

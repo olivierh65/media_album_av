@@ -408,6 +408,15 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
       '#required' => FALSE,
     ];
 
+    $form['album']['prefered_light_table_style'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Light table image style'),
+      '#description' => $this->t('Default derivative used for thumbnails in the media light table (a single image is loaded for every zoom level). The album form can override this.'),
+      '#options' => ['' => '- ' . $this->t('None') . ' -'] + $image_style_options,
+      '#default_value' => $config->get('prefered_light_table_style') ?? '',
+      '#required' => FALSE,
+    ];
+
     $form['album']['prefered_media_directory'] = [
       '#type' => 'select',
       '#title' => $this->t('Preferred Media Directory'),
@@ -1069,6 +1078,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('prefered_storage_location', $values['album']['prefered_storage_location']);
     $config->set('prefered_image_style', $values['album']['prefered_image_style'] ?? '');
     $config->set('prefered_thumbnail_style', $values['album']['prefered_thumbnail_style'] ?? '');
+    $config->set('prefered_light_table_style', $values['album']['prefered_light_table_style'] ?? '');
     $config->set('prefered_media_directory', $values['album']['prefered_media_directory']);
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));

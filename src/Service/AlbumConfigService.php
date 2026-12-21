@@ -257,4 +257,18 @@ class AlbumConfigService {
     return is_string($style) ? $style : '';
   }
 
+  /**
+   * Get the global default image style ID for the media light table.
+   *
+   * Used as fallback default when an album does not define its own.
+   *
+   * @return string
+   *   An image style ID or empty string.
+   */
+  public function getPreferredLightTableStyle(): string {
+    $config = $this->configFactory->get('media_album_av.settings');
+    $style = $config->get('prefered_light_table_style');
+    return is_string($style) ? $style : '';
+  }
+
 }

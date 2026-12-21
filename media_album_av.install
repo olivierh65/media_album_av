@@ -1922,3 +1922,30 @@ function media_album_av_update_10317(): string {
 
   return implode(' ', array_map('strval', $messages));
 }
+
+/**
+ * Positionne le style light table sous le champ Media du formulaire album.
+ *
+ * Le select "Light table image style" du widget de groupement est rendu en
+ * premier, et le widget passe désormais juste après le navigateur de médias.
+ */
+function media_album_av_update_10318(): string {
+  $config = \Drupal::configFactory()->getEditable('core.entity_form_display.node.media_album_av.default');
+  $media_weight = $config->get('content.field_media_album_av_media.weight');
+  $grouping_weight = $config->get('content.field_media_album_av_grouping.weight');
+
+  // Ne rien faire si le formulaire n'est plus dans l'ordre d'origine.
+  if (!is_int($media_weight) || !is_int($grouping_weight) || $grouping_weight >= $media_weight) {
+    return (string) t('Album form display left unchanged.');
+  }
+
+  $config
+    ->set('content.field_media_album_av_media.weight', $grouping_weight)
+    ->set('content.field_media_album_av_grouping.weight', $media_weight)
+    ->save();
+
+  return (string) t('Moved the light table image style below the Media field (media weight @media, grouping weight @grouping).', [
+    '@media' => $grouping_weight,
+    '@grouping' => $media_weight,
+  ]);
+}

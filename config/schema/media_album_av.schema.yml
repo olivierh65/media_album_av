@@ -114,6 +114,9 @@ media_album_av.settings:
     prefered_thumbnail_style:
       type: string
       label: 'Preferred thumbnail style (carousel)'
+    prefered_light_table_style:
+      type: string
+      label: 'Preferred light table image style'
       default: 'medium'
     export_retention_hours:
       type: integer

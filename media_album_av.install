@@ -2214,6 +2214,11 @@ function media_album_av_update_10322(): string {
   }
 
   // Move the caption values out of the grouping JSON.
+  // Refresh the entity field definitions first: this long-running drush
+  // process (previous update hooks) cached them without the new fields, and
+  // $node->get() then threw "Field ... is unknown".
+  \Drupal::service('entity_field.manager')->clearCachedFieldDefinitions();
+  \Drupal::entityTypeManager()->clearCachedDefinitions();
   $json_keys = [
     'caption_field' => 'field_mav_caption_field',
     'media_caption_field' => 'field_mav_media_caption_field',
@@ -2235,19 +2240,28 @@ function media_album_av_update_10322(): string {
         $items[] = ['value' => $item->value];
         continue;
       }
-      $found = FALSE;
+      $removed = FALSE;
       foreach ($json_keys as $json_key => $caption_field) {
         if (!array_key_exists($json_key, $data)) {
           continue;
         }
-        $found = TRUE;
         $value = (string) $data[$json_key];
-        if ($value !== '' && $node->hasField($caption_field) && $node->get($caption_field)->isEmpty()) {
-          $node->set($caption_field, $value);
+        $can_store = $node->hasField($caption_field);
+        if ($can_store && $value !== '' && $node->get($caption_field)->isEmpty()) {
+          try {
+            $node->set($caption_field, $value);
+          }
+          catch (\Throwable $e) {
+            // Keep the JSON item rather than losing the value.
+            $can_store = FALSE;
+          }
         }
-        unset($data[$json_key]);
+        if ($can_store) {
+          unset($data[$json_key]);
+          $removed = TRUE;
+        }
       }
-      if (!$found) {
+      if (!$removed) {
         $items[] = ['value' => $item->value];
         continue;
       }

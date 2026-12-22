@@ -2006,3 +2006,263 @@ function media_album_av_update_10320(): string {
     '@fields' => $changed ? implode(', ', $changed) : t('none'),
   ]);
 }
+
+/**
+ * Crée le champ light table style et nettoie le JSON de grouping.
+ *
+ * Les styles image / thumbnail / light table sont des champs de l'album, pas
+ * de la configuration de grouping : leurs items JSON sont migrés vers les
+ * champs puis supprimés.
+ */
+function media_album_av_update_10321(): string {
+  $entity_type = 'node';
+  $bundle = 'media_album_av';
+  $field_name = 'field_mav_light_table_style';
+
+  if (!\Drupal::moduleHandler()->moduleExists('options')) {
+    return (string) t('The options module is required to create @field; nothing done.', ['@field' => $field_name]);
+  }
+
+  $messages = [];
+  $storage = FieldStorageConfig::loadByName($entity_type, $field_name);
+  if (!$storage) {
+    $storage = FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'type' => 'list_string',
+      'cardinality' => 1,
+      'translatable' => FALSE,
+      'locked' => FALSE,
+      'persist_with_no_fields' => FALSE,
+      'custom_storage' => FALSE,
+      'settings' => [
+        'allowed_values' => [],
+        'allowed_values_function' => 'media_album_av_image_style_options',
+      ],
+    ]);
+    $storage->save();
+    $messages[] = t('Created field storage @id.', ['@id' => $storage->id()]);
+  }
+
+  $field = FieldConfig::loadByName($entity_type, $bundle, $field_name);
+  if (!$field) {
+    $field = FieldConfig::create([
+      'field_storage' => $storage,
+      'bundle' => $bundle,
+      'label' => 'Light table image style',
+      'description' => 'Derivative used for thumbnails in the media light table.',
+      'required' => FALSE,
+      'translatable' => FALSE,
+      'settings' => [
+        'allowed_values' => [],
+        'allowed_values_function' => 'media_album_av_image_style_options',
+      ],
+    ]);
+    $field->save();
+    $messages[] = t('Created field @id.', ['@id' => $field->id()]);
+  }
+
+  // Form display: right below the Media field (8) and above the other
+  // style fields (10 and 11, set by update 10320).
+  $form_display = \Drupal::service('entity_display.repository')
+    ->getFormDisplay($entity_type, $bundle, 'default');
+  if (!$form_display->getComponent($field_name)) {
+    $form_display->setComponent($field_name, [
+      'type' => 'options_select',
+      'weight' => 9,
+    ])->save();
+    $messages[] = t('Added @field to the form display.', ['@field' => $field_name]);
+  }
+
+  // Move the style values out of the grouping JSON.
+  $json_keys = [
+    'image_style' => 'field_mav_image_style',
+    'thumbnail_style' => 'field_mav_thumbnail_style',
+    'light_table_style' => 'field_mav_light_table_style',
+  ];
+  $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+    ->condition('type', $bundle)
+    ->accessCheck(FALSE)
+    ->execute();
+  $migrated = 0;
+  foreach (\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids) as $node) {
+    if (!$node->hasField('field_media_album_av_grouping')) {
+      continue;
+    }
+    $items = [];
+    $changed = FALSE;
+    foreach ($node->get('field_media_album_av_grouping') as $item) {
+      $data = json_decode((string) $item->value, TRUE);
+      if (!is_array($data)) {
+        $items[] = ['value' => $item->value];
+        continue;
+      }
+      $found = FALSE;
+      foreach ($json_keys as $json_key => $style_field) {
+        if (!array_key_exists($json_key, $data)) {
+          continue;
+        }
+        $found = TRUE;
+        $value = (string) $data[$json_key];
+        if ($value !== '' && $node->hasField($style_field) && $node->get($style_field)->isEmpty()) {
+          $node->set($style_field, $value);
+        }
+        unset($data[$json_key]);
+      }
+      if (!$found) {
+        $items[] = ['value' => $item->value];
+        continue;
+      }
+      $changed = TRUE;
+      if (!empty($data)) {
+        $items[] = ['value' => json_encode($data)];
+      }
+    }
+    if ($changed) {
+      $node->set('field_media_album_av_grouping', $items);
+      $node->save();
+      $migrated++;
+    }
+  }
+  $messages[] = t('@count album(s) migrated out of the grouping JSON.', ['@count' => $migrated]);
+
+  return implode(' ', array_map('strval', $messages));
+}
+
+/**
+ * Crée les champs de légende de l'album et nettoie le JSON de grouping.
+ *
+ * Il ne doit rester dans le JSON de grouping que les informations liées à
+ * l'agencement de l'album : les légendes deviennent des champs standard.
+ */
+function media_album_av_update_10322(): string {
+  $entity_type = 'node';
+  $bundle = 'media_album_av';
+
+  if (!\Drupal::moduleHandler()->moduleExists('options')) {
+    return (string) t('The options module is required to create the caption fields; nothing done.');
+  }
+
+  $messages = [];
+  $fields = [
+    'field_mav_caption_field' => [
+      'label' => 'Cover caption field',
+      'callback' => 'media_album_av_caption_field_options',
+    ],
+    'field_mav_media_caption_field' => [
+      'label' => 'Media caption field',
+      'callback' => 'media_album_av_media_caption_field_options',
+    ],
+  ];
+
+  foreach ($fields as $field_name => $info) {
+    $storage = FieldStorageConfig::loadByName($entity_type, $field_name);
+    if (!$storage) {
+      $storage = FieldStorageConfig::create([
+        'field_name' => $field_name,
+        'entity_type' => $entity_type,
+        'type' => 'list_string',
+        'cardinality' => 1,
+        'translatable' => FALSE,
+        'locked' => FALSE,
+        'persist_with_no_fields' => FALSE,
+        'custom_storage' => FALSE,
+        'settings' => [
+          'allowed_values' => [],
+          'allowed_values_function' => $info['callback'],
+        ],
+      ]);
+      $storage->save();
+      $messages[] = t('Created field storage @id.', ['@id' => $storage->id()]);
+    }
+
+    $field = FieldConfig::loadByName($entity_type, $bundle, $field_name);
+    if (!$field) {
+      $field = FieldConfig::create([
+        'field_storage' => $storage,
+        'bundle' => $bundle,
+        'label' => $info['label'],
+        'description' => 'Caption configuration of the album, outside the grouping JSON.',
+        'required' => FALSE,
+        'translatable' => FALSE,
+        'settings' => [
+          'allowed_values' => [],
+          'allowed_values_function' => $info['callback'],
+        ],
+      ]);
+      $field->save();
+      $messages[] = t('Created field @id.', ['@id' => $field->id()]);
+    }
+  }
+
+  // Form display: after the style fields (9 to 11).
+  $form_display = \Drupal::service('entity_display.repository')
+    ->getFormDisplay($entity_type, $bundle, 'default');
+  $added = FALSE;
+  foreach (['field_mav_caption_field' => 12, 'field_mav_media_caption_field' => 13] as $field_name => $weight) {
+    if (!$form_display->getComponent($field_name)) {
+      $form_display->setComponent($field_name, [
+        'type' => 'options_select',
+        'weight' => $weight,
+      ]);
+      $added = TRUE;
+    }
+  }
+  if ($added) {
+    $form_display->save();
+    $messages[] = t('Added the caption fields to the form display.');
+  }
+
+  // Move the caption values out of the grouping JSON.
+  $json_keys = [
+    'caption_field' => 'field_mav_caption_field',
+    'media_caption_field' => 'field_mav_media_caption_field',
+  ];
+  $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+    ->condition('type', $bundle)
+    ->accessCheck(FALSE)
+    ->execute();
+  $migrated = 0;
+  foreach (\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids) as $node) {
+    if (!$node->hasField('field_media_album_av_grouping')) {
+      continue;
+    }
+    $items = [];
+    $changed = FALSE;
+    foreach ($node->get('field_media_album_av_grouping') as $item) {
+      $data = json_decode((string) $item->value, TRUE);
+      if (!is_array($data)) {
+        $items[] = ['value' => $item->value];
+        continue;
+      }
+      $found = FALSE;
+      foreach ($json_keys as $json_key => $caption_field) {
+        if (!array_key_exists($json_key, $data)) {
+          continue;
+        }
+        $found = TRUE;
+        $value = (string) $data[$json_key];
+        if ($value !== '' && $node->hasField($caption_field) && $node->get($caption_field)->isEmpty()) {
+          $node->set($caption_field, $value);
+        }
+        unset($data[$json_key]);
+      }
+      if (!$found) {
+        $items[] = ['value' => $item->value];
+        continue;
+      }
+      $changed = TRUE;
+      if (!empty($data)) {
+        $items[] = ['value' => json_encode($data)];
+      }
+    }
+    if ($changed) {
+      $node->set('field_media_album_av_grouping', $items);
+      $node->save();
+      $migrated++;
+    }
+  }
+  $messages[] = t('@count album(s) migrated out of the grouping JSON.', ['@count' => $migrated]);
+
+  return implode(' ', array_map('strval', $messages));
+}

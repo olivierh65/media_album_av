@@ -572,7 +572,7 @@ class CreateAlbumForm extends FormBase {
       $grouping_config_field = $this->getGroupingConfigField();
       $grouping_config_values = [];
       // Apply the default grouping hierarchy configured in the album
-      // settings before the per-album caption/style options.
+      // settings: the grouping field only keeps layout data.
       foreach ($this->albumConfig->getDefaultGroupingHierarchy() as $grouping_field_name) {
         $grouping_config_values[] = [
           'value' => json_encode([
@@ -581,45 +581,27 @@ class CreateAlbumForm extends FormBase {
           ]),
         ];
       }
-      if (!empty($values['album_info']['caption_field'])) {
-        $grouping_config_values[] = [
-          'value' => json_encode(['caption_field' => $values['album_info']['caption_field']]),
-        ];
-      }
-      if (!empty($values['album_info']['media_caption_field'])) {
-        $grouping_config_values[] = [
-          'value' => json_encode(['media_caption_field' => $values['album_info']['media_caption_field']]),
-        ];
-      }
-      if (array_key_exists('image_style', $values['album_info'])) {
-        $grouping_config_values[] = [
-          'value' => json_encode(['image_style' => $values['album_info']['image_style'] ?? '']),
-        ];
-      }
-      if (array_key_exists('thumbnail_style', $values['album_info'])) {
-        $grouping_config_values[] = [
-          'value' => json_encode(['thumbnail_style' => $values['album_info']['thumbnail_style'] ?? '']),
-        ];
-      }
-      if (array_key_exists('light_table_style', $values['album_info'])) {
-        $grouping_config_values[] = [
-          'value' => json_encode(['light_table_style' => $values['album_info']['light_table_style'] ?? '']),
-        ];
-      }
       if (!empty($grouping_config_values)) {
         $node_data[$grouping_config_field] = $grouping_config_values;
       }
 
-      // Dedicated image style fields (visible in admin, validated).
-      if (array_key_exists('image_style', $values['album_info']) && $values['album_info']['image_style'] !== '') {
-        $node_data['field_mav_image_style'] = [
-          'value' => $values['album_info']['image_style'],
-        ];
-      }
-      if (array_key_exists('thumbnail_style', $values['album_info']) && $values['album_info']['thumbnail_style'] !== '') {
-        $node_data['field_mav_thumbnail_style'] = [
-          'value' => $values['album_info']['thumbnail_style'],
-        ];
+      // Style, caption and storage fields (visible in admin, validated).
+      // They are not part of the grouping configuration.
+      $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
+      foreach ([
+        'image_style' => 'field_mav_image_style',
+        'thumbnail_style' => 'field_mav_thumbnail_style',
+        'light_table_style' => 'field_mav_light_table_style',
+        'caption_field' => 'field_mav_caption_field',
+        'media_caption_field' => 'field_mav_media_caption_field',
+      ] as $value_key => $style_field) {
+        if (isset($field_definitions[$style_field])
+          && array_key_exists($value_key, $values['album_info'])
+          && $values['album_info'][$value_key] !== '') {
+          $node_data[$style_field] = [
+            'value' => $values['album_info'][$value_key],
+          ];
+        }
       }
 
       // Create the node.
@@ -715,6 +697,7 @@ class CreateAlbumForm extends FormBase {
       'media_caption_field' => '',
       'image_style' => '',
       'thumbnail_style' => '',
+      'light_table_style' => '',
     ];
 
     // First, get view-level defaults as base fallback.
@@ -723,6 +706,23 @@ class CreateAlbumForm extends FormBase {
     $defaults['thumbnail_style'] = $view_defaults['thumbnail_style'];
 
     $field_definitions = $this->entityFieldManager->getFieldDefinitions('node', $content_type);
+    // The image/thumbnail/light table styles live in dedicated fields now.
+    foreach ([
+      'image_style' => 'field_mav_image_style',
+      'thumbnail_style' => 'field_mav_thumbnail_style',
+      'light_table_style' => 'field_mav_light_table_style',
+      'caption_field' => 'field_mav_caption_field',
+      'media_caption_field' => 'field_mav_media_caption_field',
+    ] as $key => $style_field) {
+      if (empty($field_definitions[$style_field])) {
+        continue;
+      }
+      $literal = $field_definitions[$style_field]->getDefaultValueLiteral();
+      if (!empty($literal[0]['value'])) {
+        $defaults[$key] = (string) $literal[0]['value'];
+      }
+    }
+
     if (empty($field_definitions[$grouping_field])) {
       return $defaults;
     }

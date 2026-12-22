@@ -160,3 +160,35 @@ media_album_av.delete_album:
     parameters:
       node:
         type: entity:node
+
+media_album_av.file_proxy:
+  path: '/media/secure/{fid}'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\FileProxyController::serve'
+    _title: 'Secure media'
+  requirements:
+    fid: '\d+'
+    _custom_access: '\Drupal\media_album_av\Controller\FileProxyController::access'
+  methods: [GET, HEAD]
+
+media_album_av.file_sample:
+  path: '/media/secure/{fid}/sample/{max_bytes}'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\FileProxyController::sample'
+    _title: 'Secure media sample'
+  requirements:
+    fid: '\d+'
+    max_bytes: '\d+'
+    _custom_access: '\Drupal\media_album_av\Controller\FileProxyController::access'
+  methods: [GET, HEAD]
+
+media_album_av.style_proxy:
+  path: '/media/secure/style/{image_style}/{fid}'
+  defaults:
+    _controller: '\Drupal\media_album_av\Controller\ImageStyleProxyController::serve'
+    _title: 'Secure image style'
+  requirements:
+    image_style: '[a-zA-Z0-9_]+'
+    fid: '\d+'
+    _custom_access: '\Drupal\media_album_av\Controller\ImageStyleProxyController::access'
+  methods: [GET, HEAD]

@@ -8,10 +8,10 @@ namespace Drupal\media_album_av\Form;
   use Drupal\Core\Form\FormStateInterface;
   use Drupal\image\Entity\ImageStyle;
   use Drupal\image\ImageStyleInterface;
-  use Drupal\media_album_s3\Service\DerivativeGenerator;
+  use Drupal\media_album_av\Service\DerivativeGenerator;
   use Drupal\media_album_s3\Service\RemoteFileStatusService;
   use Drupal\media_album_av_common\Service\DerivativePlacementService;
-  use Drupal\media_album_s3\Service\VideoThumbnailGenerator;
+  use Drupal\media_album_av\Service\VideoThumbnailGenerator;
   use Drupal\Core\StreamWrapper\StreamWrapperManager;
   use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
   use Drupal\Core\Url;
@@ -41,14 +41,14 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   /**
    * The derivative generator.
    *
-   * @var \Drupal\media_album_s3\Service\DerivativeGenerator
+   * @var \Drupal\media_album_av\Service\DerivativeGenerator
    */
   protected $derivativeGenerator;
 
   /**
    * The video thumbnail generator.
    *
-   * @var \Drupal\media_album_s3\Service\VideoThumbnailGenerator
+   * @var \Drupal\media_album_av\Service\VideoThumbnailGenerator
    */
   protected $videoThumbnailGenerator;
 
@@ -92,8 +92,8 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     return new static(
       $container->get('entity_type.manager'),
       $container->get('media_album_av_common.derivative_placement'),
-      $container->has('media_album_s3.derivative_generator') ? $container->get('media_album_s3.derivative_generator') : NULL,
-      $container->has('media_album_s3.video_thumbnail_generator') ? $container->get('media_album_s3.video_thumbnail_generator') : NULL,
+      $container->get('media_album_av.derivative_generator'),
+      $container->get('media_album_av.video_thumbnail_generator'),
       $container->has('media_album_s3.remote_file_status') ? $container->get('media_album_s3.remote_file_status') : NULL,
       $container->has('media_album_av_common.album_grouping_config') ? $container->get('media_album_av_common.album_grouping_config') : NULL,
     );
@@ -306,14 +306,9 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       }
     }
 
-    // Video thumbnail regeneration operation (S3 generator when
-    // available; without media_album_s3 there is no video thumbnail
-    // generator, so the step is skipped with a warning).
+    // Video thumbnail regeneration operation (FFMpeg-backed generator).
     if (!empty($style_ids) && $this->videoThumbnailGenerator !== NULL) {
       $batch->addOperation([$this, 'regenerateVideoThumbnailsBatch'], [$force, $style_ids]);
-    }
-    elseif (!empty($style_ids)) {
-      $this->messenger()->addWarning($this->t('Video thumbnail regeneration skipped: media_album_s3 is not enabled.'));
     }
 
     batch_set($batch->toArray());

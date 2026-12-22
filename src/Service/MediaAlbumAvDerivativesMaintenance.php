@@ -6,7 +6,6 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\file\FileInterface;
 use Drupal\image\Entity\ImageStyle;
 use Drupal\media\MediaInterface;
-use Drupal\media_album_s3\Service\DerivativeGenerator;
 use Drupal\node\NodeInterface;
 
 /**
@@ -24,7 +23,7 @@ class MediaAlbumAvDerivativesMaintenance {
   /**
    * The shared derivative generator.
    *
-   * @var \Drupal\media_album_s3\Service\DerivativeGenerator|null
+   * @var \Drupal\media_album_av\Service\DerivativeGenerator|null
    */
   protected ?DerivativeGenerator $derivativeGenerator;
 
@@ -33,9 +32,8 @@ class MediaAlbumAvDerivativesMaintenance {
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   Entity type manager.
-   * @param \Drupal\media_album_s3\Service\DerivativeGenerator|null $derivative_generator
-   *   The shared derivative generator, when the media_album_s3
-   *   module is available.
+   * @param \Drupal\media_album_av\Service\DerivativeGenerator|null $derivative_generator
+   *   The shared derivative generator.
    */
   public function __construct(EntityTypeManagerInterface $entity_type_manager, ?DerivativeGenerator $derivative_generator = NULL) {
     $this->entityTypeManager = $entity_type_manager;

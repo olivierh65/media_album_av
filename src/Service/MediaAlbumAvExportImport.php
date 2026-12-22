@@ -1363,11 +1363,15 @@ class MediaAlbumAvExportImport {
     foreach ($node->getFields() as $field_name => $field) {
       // Export all "field_media_album_av_*" fields, plus the
       // field_mav_thumbnail_storage derivative storage field, plus the
-      // image style and thumbnail style fields, which do not share the prefix.
+      // image, thumbnail and light table style fields, which do not share
+      // the prefix.
       if (!in_array($field_name, [
             'field_mav_thumbnail_storage',
             'field_mav_image_style',
             'field_mav_thumbnail_style',
+            'field_mav_light_table_style',
+            'field_mav_caption_field',
+            'field_mav_media_caption_field',
           ], TRUE)
         && strpos($field_name, 'field_media_album_av_') !== 0) {
         continue;
@@ -1991,6 +1995,12 @@ class MediaAlbumAvExportImport {
         $default_style = $album_config->getPreferredThumbnailStyle();
         if ($default_style !== '') {
           $node->set('field_mav_thumbnail_style', ['value' => $default_style]);
+        }
+      }
+      if ($node->hasField('field_mav_light_table_style') && $node->get('field_mav_light_table_style')->isEmpty()) {
+        $default_style = $album_config->getPreferredLightTableStyle();
+        if ($default_style !== '') {
+          $node->set('field_mav_light_table_style', ['value' => $default_style]);
         }
       }
 

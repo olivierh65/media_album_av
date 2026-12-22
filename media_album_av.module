@@ -322,77 +322,6 @@ function media_album_av_form_node_form_alter(array &$form, FormStateInterface $f
 
   // Add a submit handler to process media attachments.
   $form['#submit'][] = 'media_album_av_process_media_attachments';
-
-  // Light table derivative: a single image style for every zoom level,
-  // rendered right below the Media field and above the lightbox/thumbnail
-  // style fields.
-  $image_style_options = [];
-  foreach (\Drupal::entityTypeManager()->getStorage('image_style')->loadMultiple() as $image_style) {
-    $image_style_options[$image_style->id()] = $image_style->label();
-  }
-  $light_table_style = \Drupal::hasService('media_album_av_common.album_grouping_config')
-    ? \Drupal::service('media_album_av_common.album_grouping_config')->getNodeLightTableStyleConfig($node, FALSE)
-    : '';
-  // The lightbox and thumbnail style fields are moved below this element by
-  // media_album_av_update_10320() (their weights live in the form display).
-  $form['light_table_style'] = [
-    '#type' => 'select',
-    '#title' => t('Light table image style'),
-    '#options' => ['' => t('- Global setting -')] + $image_style_options,
-    '#default_value' => isset($image_style_options[$light_table_style]) ? $light_table_style : '',
-    '#description' => t('Derivative used for thumbnails in the media light table (one image for every zoom level). Empty uses the global setting.'),
-    '#weight' => 9,
-  ];
-
-  // Persist the selection in the grouping configuration JSON before the
-  // entity is saved (the grouping widget rebuilds that field on submit).
-  if (!empty($form['actions']['submit']['#submit'])) {
-    $submit = &$form['actions']['submit']['#submit'];
-    $inserted = FALSE;
-    foreach ($submit as $index => $callback) {
-      $is_save = $callback === '::save' || (is_array($callback) && end($callback) === 'save');
-      if ($is_save) {
-        array_splice($submit, $index, 0, ['media_album_av_light_table_style_submit']);
-        $inserted = TRUE;
-        break;
-      }
-    }
-    if (!$inserted) {
-      $submit[] = 'media_album_av_light_table_style_submit';
-    }
-  }
-}
-
-/**
- * Submit handler storing the light table style in the grouping configuration.
- *
- * @param array<string, mixed> $form
- *   The form array.
- * @param \Drupal\Core\Form\FormStateInterface $form_state
- *   The form state.
- */
-function media_album_av_light_table_style_submit(array &$form, FormStateInterface $form_state): void {
-  $node = $form_state->getFormObject()->getEntity();
-  if (!$node instanceof NodeInterface || !$node->hasField('field_media_album_av_grouping')) {
-    return;
-  }
-
-  $style = (string) $form_state->getValue('light_table_style');
-
-  // Drop the previous value, keep every other grouping configuration item.
-  $items = [];
-  foreach ($node->get('field_media_album_av_grouping') as $item) {
-    $data = json_decode((string) $item->value, TRUE);
-    if (is_array($data) && array_key_exists('light_table_style', $data)) {
-      continue;
-    }
-    $items[] = ['value' => $item->value];
-  }
-  if ($style !== '') {
-    $items[] = ['value' => json_encode(['light_table_style' => $style])];
-  }
-
-  $node->set('field_media_album_av_grouping', $items);
 }
 
 /**
@@ -761,6 +690,50 @@ function media_album_av_image_style_options(): array {
     $options[$style->id()] = $style->label();
   }
   return $options;
+}
+
+/**
+ * Allowed values callback for the album cover caption field.
+ *
+ * @param \Drupal\Core\Field\FieldStorageDefinitionInterface $definition
+ *   The field storage definition.
+ * @param \Drupal\Core\Entity\FieldableEntityInterface|null $entity
+ *   The entity being edited, when available.
+ * @param bool $cacheable
+ *   Whether the result may be cached.
+ *
+ * @return array<string, string>
+ *   Caption field options, keyed by stored value.
+ */
+function media_album_av_caption_field_options($definition, $entity = NULL, &$cacheable = NULL): array {
+  $cacheable = FALSE;
+  if (!$entity instanceof NodeInterface || !\Drupal::hasService('media_album_av_common.caption_fields')) {
+    return [];
+  }
+  return \Drupal::service('media_album_av_common.caption_fields')
+    ->getCoverCaptionFieldOptions($entity->bundle());
+}
+
+/**
+ * Allowed values callback for the album media caption field.
+ *
+ * @param \Drupal\Core\Field\FieldStorageDefinitionInterface $definition
+ *   The field storage definition.
+ * @param \Drupal\Core\Entity\FieldableEntityInterface|null $entity
+ *   The entity being edited, when available.
+ * @param bool $cacheable
+ *   Whether the result may be cached.
+ *
+ * @return array<string, string>
+ *   Caption field options, keyed by stored value.
+ */
+function media_album_av_media_caption_field_options($definition, $entity = NULL, &$cacheable = NULL): array {
+  $cacheable = FALSE;
+  if (!$entity instanceof NodeInterface || !\Drupal::hasService('media_album_av_common.caption_fields')) {
+    return [];
+  }
+  return \Drupal::service('media_album_av_common.caption_fields')
+    ->getMediaCaptionFieldOptions($entity->bundle());
 }
 
 /**

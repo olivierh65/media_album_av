@@ -32,3 +32,7 @@ media_album_av.delete_album:
   title: 'Delete Media Album'
   description: 'Delete Media Album nodes with options to remove associated media and files'
   restrict access: true
+bypass albumav secure access:
+  title: 'Bypass AlbumAV secure file access'
+  description: 'View any albumav:// file via /media/secure without media/album rights (admin).'
+  restrict access: true

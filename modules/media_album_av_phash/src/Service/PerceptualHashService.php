@@ -6,7 +6,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
-use Drupal\media_album_s3\Service\DerivativeGenerator;
+use Drupal\media_album_av\Service\DerivativeGenerator;
 use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\node\NodeInterface;
 use Intervention\Image\Drivers\Gd\Driver as GdDriver;
@@ -70,7 +70,7 @@ class PerceptualHashService {
   /**
    * The S3-aware derivative generator, when media_album_s3 is present.
    *
-   * @var \Drupal\media_album_s3\Service\DerivativeGenerator|null
+   * @var \Drupal\media_album_av\Service\DerivativeGenerator|null
    */
   protected $derivativeGenerator;
 

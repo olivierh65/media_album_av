@@ -5,6 +5,7 @@ namespace Drupal\media_album_av\Service;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Image\ImageFactory;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\StreamWrapper\StreamWrapperManager;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\image\ImageStyleInterface;
 use Drupal\media_album_s3\Service\RemoteFileStatusService;
@@ -62,6 +63,17 @@ class DerivativeGenerator {
   protected ?RemoteFileStatusService $remoteFileStatus;
 
   /**
+   * Local copies of S3-backed sources, keyed by source URI.
+   *
+   * A remote source is downloaded at most once per request: the same image
+   * is read for every requested style (and again by the no-chmod fallback),
+   * so without this cache a single file could be fetched several times.
+   *
+   * @var array<string, string|null>
+   */
+  protected array $localSources = [];
+
+  /**
    * Constructs a DerivativeGenerator object.
    */
   public function __construct(ImageFactory $image_factory, FileSystemInterface $file_system, StreamWrapperManagerInterface $stream_wrapper_manager, LoggerChannelFactoryInterface $logger_factory, ?RemoteFileStatusService $remote_file_status = NULL) {
@@ -88,6 +100,13 @@ class DerivativeGenerator {
   public function generate(ImageStyleInterface $style, string $source_uri, string $derivative_uri): bool {
     if ($this->derivativeExists($derivative_uri)) {
       return TRUE;
+    }
+
+    // S3-backed sources are copied locally once and every style/attempt
+    // works from that copy: no repeated remote reads for one file.
+    $local_source = $this->getLocalSource($source_uri);
+    if ($local_source !== NULL) {
+      return $this->generateFromLocal($style, $local_source, $derivative_uri);
     }
 
     try {
@@ -239,6 +258,84 @@ class DerivativeGenerator {
       return $this->remoteFileStatus->exists($uri);
     }
     return file_exists($uri);
+  }
+
+  /**
+   * Returns a local readable copy of an S3-backed source, or NULL.
+   *
+   * Non-S3 sources are returned as NULL: they can be read directly. The
+   * copy is memoised for the request so all styles (and the no-chmod
+   * fallback) share a single download.
+   */
+  protected function getLocalSource(string $source_uri): ?string {
+    if (array_key_exists($source_uri, $this->localSources)) {
+      return $this->localSources[$source_uri];
+    }
+
+    // Without the S3 status service nothing proves the scheme is remote:
+    // keep the direct read path (local wrappers are cheap).
+    if ($this->remoteFileStatus === NULL || !$this->remoteFileStatus->isS3Uri($source_uri)) {
+      return $this->localSources[$source_uri] = NULL;
+    }
+
+    $target = (string) StreamWrapperManager::getTarget($source_uri);
+    $extension = preg_replace('/[^A-Za-z0-9]/', '', pathinfo($target, PATHINFO_EXTENSION)) ?: 'bin';
+    $temp_uri = 'temporary://derivative_source_' . hash('sha256', $source_uri) . '.' . $extension;
+
+    if (!$this->copyWithRetries($source_uri, $temp_uri)) {
+      return $this->localSources[$source_uri] = NULL;
+    }
+
+    $real_path = $this->fileSystem->realpath($temp_uri);
+    return $this->localSources[$source_uri] = $real_path ?: NULL;
+  }
+
+  /**
+   * Copies a remote source to a local URI with a few retries.
+   *
+   * A connection reset mid-transfer is retried from the start: the failed
+   * attempt's partial file is discarded, never used.
+   */
+  protected function copyWithRetries(string $source_uri, string $destination_uri): bool {
+    for ($attempt = 1; $attempt <= 3; $attempt++) {
+      $source = @fopen($source_uri, 'rb');
+      if ($source === FALSE) {
+        sleep($attempt);
+        continue;
+      }
+      $destination = @fopen($destination_uri, 'wb');
+      if ($destination === FALSE) {
+        fclose($source);
+        return FALSE;
+      }
+
+      $success = TRUE;
+      while (!feof($source)) {
+        $chunk = fread($source, 65536);
+        if ($chunk === FALSE) {
+          $success = FALSE;
+          break;
+        }
+        if ($chunk === '') {
+          break;
+        }
+        if (fwrite($destination, $chunk) === FALSE) {
+          $success = FALSE;
+          break;
+        }
+      }
+
+      fclose($source);
+      fclose($destination);
+
+      if ($success) {
+        return TRUE;
+      }
+      @unlink($destination_uri);
+      sleep($attempt);
+    }
+
+    return FALSE;
   }
 
 }

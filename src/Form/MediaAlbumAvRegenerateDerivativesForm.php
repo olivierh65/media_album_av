@@ -298,12 +298,10 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
     // First operation: collect media files.
     $batch->addOperation([$this, 'collectMediaFilesBatch'], []);
 
-    // Operations for each style.
-    foreach ($style_ids as $style_id) {
-      $style = ImageStyle::load($style_id);
-      if ($style) {
-        $batch->addOperation([$this, 'regenerateStyleDerivativesBatch'], [$style_id, $force, $limit]);
-      }
+    // One operation for all media: each source is read once and every
+    // requested style is generated from it.
+    if (!empty($style_ids)) {
+      $batch->addOperation([$this, 'regenerateMediaDerivativesBatch'], [$style_ids, $force, $limit]);
     }
 
     // Video thumbnail regeneration operation (FFMpeg-backed generator).
@@ -437,9 +435,23 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
   }
 
   /**
-   * Batch operation: regenerate derivatives for a specific style.
+   * Batch operation: regenerate derivatives for every collected media file.
+   *
+   * Processes media files (not styles) so a given source is read once per
+   * request: DerivativeGenerator memoises its local copy, and every
+   * requested style is generated from it. Style-level counters keep the
+   * dashboard report shape unchanged.
+   *
+   * @param string[] $style_ids
+   *   The image style IDs to generate for each media file.
+   * @param bool $force
+   *   Whether existing derivatives must be replaced.
+   * @param int $limit
+   *   Number of media items to process per batch operation (0 = all).
+   * @param array $context
+   *   The batch context.
    */
-  public function regenerateStyleDerivativesBatch(string $style_id, bool $force, int $limit, array &$context): void {
+  public function regenerateMediaDerivativesBatch(array $style_ids, bool $force, int $limit, array &$context): void {
     // La liste des médias vient de l'opération précédente via results
     // (le sandbox est vidé entre chaque opération batch).
     $media_files = $context['results']['media_files'] ?? [];
@@ -447,107 +459,105 @@ class MediaAlbumAvRegenerateDerivativesForm extends FormBase implements Containe
       $context['sandbox']['progress'] = 0;
       $context['sandbox']['current'] = 0;
       $context['sandbox']['max'] = count($media_files);
-      $context['sandbox']['style_id'] = $style_id;
       $context['sandbox']['force'] = $force;
-      $context['sandbox']['limit'] = $limit;
-      $context['sandbox']['processed'] = 0;
-      $context['sandbox']['errors'] = 0;
-      $context['sandbox']['generated'] = 0;
-      $context['sandbox']['skipped'] = 0;
-      $context['sandbox']['failed_files'] = [];
+      $context['sandbox']['styles'] = [];
+      foreach ($style_ids as $style_id) {
+        $context['sandbox']['styles'][$style_id] = [
+          'processed' => 0,
+          'generated' => 0,
+          'errors' => 0,
+          'failed_files' => [],
+        ];
+      }
     }
 
-    $style = ImageStyle::load($style_id);
-    if (!$style) {
-      $context['finished'] = 1;
-      return;
+    $styles = [];
+    foreach ($style_ids as $style_id) {
+      $style = ImageStyle::load($style_id);
+      if ($style) {
+        $styles[$style_id] = $style;
+      }
     }
 
     $total = count($media_files);
     $context['sandbox']['max'] = $total;
 
-    $processed = 0;
     $start = $context['sandbox']['progress'];
-    $end = min($start + $limit, $total);
-
+    $chunk = $limit > 0 ? $limit : $total;
+    $end = min($start + $chunk, $total);
     $keys = array_keys($media_files);
+
     for ($i = $start; $i < $end; $i++) {
-      $key = $keys[$i];
-      $media_file = $media_files[$key];
+      $media_file = $media_files[$keys[$i]];
+      $source_uri = $media_file['uri'];
+      $album_id = $media_file['album_id'] ?? NULL;
 
-      try {
-        $source_uri = $media_file['uri'];
-        $fid = $media_file['fid'];
-        $album_id = $media_file['album_id'] ?? NULL;
+      foreach ($styles as $style_id => $style) {
+        try {
+          // Résolution album par album : le stockage (local vs S3) dépend
+          // de l'album propriétaire du fichier.
+          $derivative_uri = $this->derivativePlacement->getDerivativeUri($style, $source_uri, $album_id);
 
-        // Résolution album par album : le stockage (local vs S3) dépend
-        // de l'album propriétaire du fichier.
-        $derivative_uri = $this->derivativePlacement->getDerivativeUri($style, $source_uri, $album_id);
-
-        if ($force) {
-          // Delete existing derivative if it exists.
-          if (file_exists($derivative_uri)) {
+          if ($force && file_exists($derivative_uri)) {
             try { \Drupal::service('file_system')->delete($derivative_uri); } catch (\Exception $e) { /* Nettoyage best-effort. */ }
           }
-        }
 
-        // Generate the derivative through the shared generator when
-        // available (S3-aware); core fallback otherwise (public/private
-        // sources write through their stream wrapper directly).
-        $generated = $this->derivativeGenerator !== NULL
-          ? $this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)
-          : $style->createDerivative($source_uri, $derivative_uri);
-        if ($generated) {
-          $context['sandbox']['generated']++;
-        }
-        else {
-          $context['sandbox']['errors']++;
-          $context['sandbox']['skipped']++;
-          if (count($context['sandbox']['failed_files']) < 20) {
-            $context['sandbox']['failed_files'][] = $media_file['filename'] ?? $source_uri;
+          // Generate the derivative through the shared generator when
+          // available (S3-aware); core fallback otherwise (public/private
+          // sources write through their stream wrapper directly).
+          $generated = $this->derivativeGenerator !== NULL
+            ? $this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)
+            : $style->createDerivative($source_uri, $derivative_uri);
+          if ($generated) {
+            $context['sandbox']['styles'][$style_id]['generated']++;
+          }
+          else {
+            $context['sandbox']['styles'][$style_id]['errors']++;
+            if (count($context['sandbox']['styles'][$style_id]['failed_files']) < 20) {
+              $context['sandbox']['styles'][$style_id]['failed_files'][] = $media_file['filename'] ?? $source_uri;
+            }
           }
         }
-
-        $context['sandbox']['processed']++;
-      }
-      catch (\Throwable $e) {
-        $context['sandbox']['errors']++;
-        $context['sandbox']['skipped']++;
-        if (count($context['sandbox']['failed_files']) < 20) {
-          $context['sandbox']['failed_files'][] = $media_file['filename'] ?? $media_file['uri'] ?? 'unknown';
+        catch (\Throwable $e) {
+          $context['sandbox']['styles'][$style_id]['errors']++;
+          if (count($context['sandbox']['styles'][$style_id]['failed_files']) < 20) {
+            $context['sandbox']['styles'][$style_id]['failed_files'][] = $media_file['filename'] ?? $source_uri;
+          }
+          \Drupal::logger('media_album_av')->error('Error regenerating @style derivative for FID @fid: @message', [
+            '@style' => $style_id,
+            '@fid' => $media_file['fid'] ?? 'unknown',
+            '@message' => $e->getMessage(),
+          ]);
         }
-        \Drupal::logger('media_album_av')->error('Error regenerating derivative for @style (FID @fid): @message', [
-          '@style' => $style_id,
-          '@fid' => $media_file['fid'] ?? 'unknown',
-          '@message' => $e->getMessage(),
-        ]);
+        $context['sandbox']['styles'][$style_id]['processed']++;
       }
     }
 
     $context['sandbox']['progress'] = $end;
-    $context['sandbox']['current'] = $context['sandbox']['processed'];
+    $context['sandbox']['current'] = $context['sandbox']['progress'];
 
     if ($context['sandbox']['progress'] >= $total) {
       $context['finished'] = 1;
       // Rapport agrégé, affiché sur le dashboard par batchFinished().
-      $context['results']['regenerate_report']['styles'][$style_id] = [
-        'processed' => (int) $context['sandbox']['processed'],
-        'generated' => (int) $context['sandbox']['generated'],
-        'errors' => (int) $context['sandbox']['errors'],
-        'failed_files' => array_values($context['sandbox']['failed_files'] ?? []),
-      ];
-      $message = $this->t('Style @style: processed @processed, generated @generated, errors @errors', [
-        '@style' => $style_id,
-        '@processed' => $context['sandbox']['processed'],
-        '@generated' => $context['sandbox']['generated'],
-        '@errors' => $context['sandbox']['errors'],
-      ]);
-      \Drupal::messenger()->addStatus($message);
-      if (!empty($context['sandbox']['failed_files'])) {
-        \Drupal::messenger()->addWarning($this->t('Style @style: skipped files (possibly corrupted sources): @files', [
+      foreach ($context['sandbox']['styles'] as $style_id => $stats) {
+        $context['results']['regenerate_report']['styles'][$style_id] = [
+          'processed' => (int) $stats['processed'],
+          'generated' => (int) $stats['generated'],
+          'errors' => (int) $stats['errors'],
+          'failed_files' => array_values($stats['failed_files'] ?? []),
+        ];
+        \Drupal::messenger()->addStatus($this->t('Style @style: processed @processed, generated @generated, errors @errors', [
           '@style' => $style_id,
-          '@files' => implode(', ', $context['sandbox']['failed_files']),
+          '@processed' => $stats['processed'],
+          '@generated' => $stats['generated'],
+          '@errors' => $stats['errors'],
         ]));
+        if (!empty($stats['failed_files'])) {
+          \Drupal::messenger()->addWarning($this->t('Style @style: skipped files (possibly corrupted sources): @files', [
+            '@style' => $style_id,
+            '@files' => implode(', ', $stats['failed_files']),
+          ]));
+        }
       }
     }
     else {

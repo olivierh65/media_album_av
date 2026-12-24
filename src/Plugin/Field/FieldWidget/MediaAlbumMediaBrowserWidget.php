@@ -64,6 +64,7 @@ class MediaAlbumMediaBrowserWidget extends EntityReferenceBrowserWidget {
             'allowed_roles' => $item->get('allowed_roles')->getValue(),
             'allowed_users' => $item->get('allowed_users')->getValue(),
             'in_album_gallery' => $item->get('in_album_gallery')->getValue(),
+            'visu_public' => $item->get('visu_public')->getValue(),
           ];
         }
       }
@@ -75,11 +76,13 @@ class MediaAlbumMediaBrowserWidget extends EntityReferenceBrowserWidget {
         $value['allowed_roles'] = $preserved[$mid]['allowed_roles'];
         $value['allowed_users'] = $preserved[$mid]['allowed_users'];
         $value['in_album_gallery'] = $preserved[$mid]['in_album_gallery'];
+        $value['visu_public'] = $preserved[$mid]['visu_public'];
       }
       else {
         $value['allowed_roles'] = NULL;
         $value['allowed_users'] = NULL;
         $value['in_album_gallery'] = 1;
+        $value['visu_public'] = NULL;
       }
     }
     unset($value);

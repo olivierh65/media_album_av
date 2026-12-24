@@ -27,10 +27,6 @@ services:
     class: Drupal\media_album_av\Service\MediaAlbumAvDerivativesMaintenance
     arguments: ['@entity_type.manager', '@media_album_av.derivative_generator']
 
-  media_album_av.album_access:
-    class: Drupal\media_album_av\Access\AlbumMediaAccess
-    arguments: ['@entity_type.manager', '@entity_field.manager', '@media_album_av_common.derivative_placement']
-
   media_album_av.derivative_generator:
     class: Drupal\media_album_av\Service\DerivativeGenerator
     arguments: ['@image.factory', '@file_system', '@stream_wrapper_manager', '@logger.factory', '@?media_album_s3.remote_file_status']

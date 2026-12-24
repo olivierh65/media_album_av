@@ -36,10 +36,12 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
     $default_roles = [];
     $default_users = [];
     $default_visible = TRUE;
+    $default_public = FALSE;
     if ($item) {
       $default_roles = method_exists($item, 'getAllowedRoles') ? $item->getAllowedRoles() : [];
       $default_users = method_exists($item, 'getAllowedUsers') ? $item->getAllowedUsers() : [];
       $default_visible = method_exists($item, 'isInAlbumGallery') ? $item->isInAlbumGallery() : TRUE;
+      $default_public = method_exists($item, 'isVisuPublic') ? $item->isVisuPublic() : FALSE;
     }
 
     $roles = Role::loadMultiple();
@@ -76,6 +78,13 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
       '#default_value' => $default_visible ? 1 : 0,
     ];
 
+    $element['visu_public'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Publicly visible'),
+      '#description' => $this->t('Expose this media publicly in this album (including anonymous users), regardless of allowed roles/users and standard media view access. Album access is still required.'),
+      '#default_value' => $default_public ? 1 : 0,
+    ];
+
     return $element;
   }
 
@@ -103,6 +112,7 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
           'allowed_roles' => [],
           'allowed_users' => [],
           'in_album_gallery' => 1,
+          'visu_public' => 0,
         ];
       }
       elseif (is_array($value)) {
@@ -122,6 +132,7 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
           'allowed_roles' => $value['allowed_roles'] ?? [],
           'allowed_users' => $value['allowed_users'] ?? [],
           'in_album_gallery' => $value['in_album_gallery'] ?? 1,
+          'visu_public' => $value['visu_public'] ?? 0,
         ];
       }
       else {
@@ -130,6 +141,7 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
           'allowed_roles' => [],
           'allowed_users' => [],
           'in_album_gallery' => 1,
+          'visu_public' => 0,
         ];
       }
     }
@@ -189,6 +201,7 @@ class MediaAlbumMediaReferenceWidget extends EntityReferenceAutocompleteWidget {
         'allowed_roles' => $roles ? json_encode(array_values($roles)) : NULL,
         'allowed_users' => $user_ids ? json_encode(array_values(array_unique($user_ids))) : NULL,
         'in_album_gallery' => !empty($extra_data[$delta]['in_album_gallery']) ? 1 : 0,
+        'visu_public' => !empty($extra_data[$delta]['visu_public']) ? 1 : NULL,
       ];
     }
     unset($value);

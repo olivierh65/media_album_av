@@ -1215,7 +1215,7 @@ function media_album_av_file_download($uri) {
     ->loadByProperties(['uri' => $source_uri]);
   $file = $files ? reset($files) : NULL;
 
-  $album_access = \Drupal::service('media_album_av.album_access');
+  $album_access = \Drupal::service('media_album_av_common.album_file_access');
   $allowed = FALSE;
   if ($file) {
     $thumbnail_allowed = $album_access->thumbnailFileAccess($file, $account)->isAllowed();

@@ -8,7 +8,7 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperManager;
-use Drupal\media_album_av\Access\AlbumMediaAccess;
+use Drupal\media_album_av_common\Access\AlbumMediaAccess;
 use Drupal\media_album_s3\Service\PresignedUrlGenerator;
 use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -34,7 +34,7 @@ class FileProxyController extends ControllerBase {
   protected $entityTypeManager;
 
   /**
-   * @var \Drupal\media_album_av\Access\AlbumMediaAccess
+   * @var \Drupal\media_album_av_common\Access\AlbumMediaAccess
    */
   protected $albumAccess;
 
@@ -63,7 +63,7 @@ class FileProxyController extends ControllerBase {
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('entity_type.manager'),
-      $container->get('media_album_av.album_access'),
+      $container->get('media_album_av_common.album_file_access'),
       $container->has('media_album_s3.presigned_url_generator') ? $container->get('media_album_s3.presigned_url_generator') : NULL,
       $container->has('media_album_s3.remote_file_status') ? $container->get('media_album_s3.remote_file_status') : NULL
     );

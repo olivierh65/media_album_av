@@ -1354,7 +1354,7 @@ class MediaAlbumAvExportImport {
       'fields' => [],
       'media_order' => [],
       // Accès par lien album->media (allowed_roles, allowed_users,
-      // in_album_gallery), indexé par ancien mid. Clé additive au
+      // in_album_gallery, visu_public), indexé par ancien mid. Clé additive au
       // manifest (version 1) : media_order reste une liste d'entiers
       // pour les anciens consommateurs.
       'media_link_access' => [],
@@ -1386,10 +1386,12 @@ class MediaAlbumAvExportImport {
           $mid = (int) ($item['target_id'] ?? 0);
           if ($mid > 0) {
             $gallery = $item['in_album_gallery'] ?? NULL;
+            $visu_public = $item['visu_public'] ?? NULL;
             $data['media_link_access'][(string) $mid] = [
               'allowed_roles' => $this->decodeLinkIdList($item['allowed_roles'] ?? NULL),
               'allowed_users' => $this->decodeLinkIdList($item['allowed_users'] ?? NULL),
               'in_album_gallery' => ($gallery === NULL || $gallery === '') ? NULL : (int) (bool) $gallery,
+              'visu_public' => ($visu_public === NULL || $visu_public === '') ? NULL : (int) (bool) $visu_public,
             ];
           }
         }
@@ -2091,10 +2093,11 @@ class MediaAlbumAvExportImport {
    *
    * addMediaToAlbum() et reorderAlbumMedias() (media_album_av_common)
    * ne posent que target_id : sans cette restauration, les médias
-   * restreints à certains rôles/utilisateurs deviendraient publics et
-   * les médias masqués dans l'album source réapparaîtraient. Les
-   * manifests sans media_link_access (anciens exports) sont ignorés :
-   * les liens gardent alors les défauts (public, visible).
+   * restreints à certains rôles/utilisateurs deviendraient publics, les
+   * médias masqués dans l'album source réapparaîtraient et le flag
+   * visu_public serait perdu. Les manifests sans media_link_access
+   * (anciens exports) sont ignorés : les liens gardent alors les défauts
+   * (public, visible, visu_public NULL).
    *
    * Les rôles/uids du manifest inconnus sur le site cible sont
    * détectés et journalisés (warning) mais conservés tels quels :
@@ -2168,6 +2171,24 @@ class MediaAlbumAvExportImport {
           }
           else {
             $item->set('in_album_gallery', (int) (bool) $gallery);
+          }
+        }
+
+        if (array_key_exists('visu_public', $values)) {
+          $visu_public = $values['visu_public'];
+          if ($visu_public === NULL || $visu_public === '' || !(bool) $visu_public) {
+            if (method_exists($item, 'setVisuPublic')) {
+              $item->setVisuPublic(FALSE);
+            }
+            else {
+              $item->set('visu_public', NULL);
+            }
+          }
+          elseif (method_exists($item, 'setVisuPublic')) {
+            $item->setVisuPublic(TRUE);
+          }
+          else {
+            $item->set('visu_public', 1);
           }
         }
         $changed = TRUE;

@@ -2280,3 +2280,97 @@ function media_album_av_update_10322(): string {
 
   return implode(' ', array_map('strval', $messages));
 }
+
+/**
+ * Adds the visu_public column to the album->media link field.
+ *
+ * The column lives on the custom media_album_media_reference field item
+ * (field_media_album_av_media). Existing links stay NULL, which keeps the
+ * standard per-album roles/users and Drupal access rules unchanged.
+ */
+function media_album_av_update_10323(): string {
+  \Drupal::service('entity_field.manager')->clearCachedFieldDefinitions();
+  \Drupal::entityTypeManager()->clearCachedDefinitions();
+
+  $repair = media_album_av_repair_album_media_field();
+  $message = t('Ensured the visu_public column exists on the album media link field.');
+  if (!empty($repair['messages'])) {
+    $message .= ' ' . implode(' ', $repair['messages']);
+  }
+  return (string) $message;
+}
+
+/**
+ * Removes album->media link items whose target media no longer exists.
+ *
+ * Deleted media entities leave stale target IDs in entity reference fields.
+ * Those orphan links make Views relationship rows produce a NULL entity,
+ * which crashes Views cache tag collection (getCacheTags() on NULL) and
+ * also count as non-empty album entries. Cleaning them preserves all valid
+ * per-link access columns.
+ */
+function media_album_av_update_10324(): string {
+  $database = \Drupal::database();
+  $query = $database->select('node__field_media_album_av_media', 'l');
+  $query->addField('l', 'entity_id', 'nid');
+  $query->leftJoin('media', 'm', 'm.mid = l.field_media_album_av_media_target_id');
+  $query->isNull('m.mid');
+  $query->distinct();
+  $nids = $query->execute()->fetchCol();
+  if (!$nids) {
+    return t('No orphan album media references found.');
+  }
+
+  $node_storage = \Drupal::entityTypeManager()->getStorage('node');
+  $removed = 0;
+  $albums = 0;
+  foreach ($node_storage->loadMultiple($nids) as $node) {
+    if (!$node->hasField('field_media_album_av_media')) {
+      continue;
+    }
+    $values = $node->get('field_media_album_av_media')->getValue();
+    $mids = array_values(array_unique(array_filter(array_map(
+      static fn(array $value): int => (int) ($value['target_id'] ?? 0),
+      $values
+    ))));
+    if ($mids === []) {
+      $kept = [];
+    }
+    else {
+      $valid_mids = $database->select('media', 'm')
+        ->fields('m', ['mid'])
+        ->condition('m.mid', $mids, 'IN')
+        ->execute()
+        ->fetchCol();
+      $valid_map = array_fill_keys(array_map('intval', $valid_mids), TRUE);
+      $kept = array_values(array_filter(
+        $values,
+        static fn(array $value): bool => isset($valid_map[(int) ($value['target_id'] ?? 0)])
+      ));
+    }
+    $delta = count($values) - count($kept);
+    if ($delta > 0) {
+      $removed += $delta;
+      $node->set('field_media_album_av_media', $kept);
+      $node->save();
+      $albums++;
+    }
+  }
+
+  return t('Removed @removed orphan album media reference(s) from @albums album(s).', [
+    '@removed' => $removed,
+    '@albums' => $albums,
+  ]);
+}
+
+/**
+ * Cleans orphan album->media references left after update 10324.
+ *
+ * 10324 originally checked media_field_data only, missing media IDs whose
+ * field data still exists while the base media row is gone; Entity API then
+ * loads NULL for that relationship. Re-run the cleanup against the base
+ * media table so those dangling references are removed too.
+ */
+function media_album_av_update_10325(): string {
+  return media_album_av_update_10324();
+}

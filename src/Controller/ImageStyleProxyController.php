@@ -10,7 +10,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\image\ImageStyleInterface;
-use Drupal\media_album_av\Access\AlbumMediaAccess;
+use Drupal\media_album_av_common\Access\AlbumMediaAccess;
 use Drupal\media_album_av\Service\DerivativeGenerator;
 use Drupal\media_album_s3\Service\RemoteFileStatusService;
 use Drupal\media_album_av_common\Service\DerivativePlacementService;
@@ -40,7 +40,7 @@ class ImageStyleProxyController extends ControllerBase {
   /**
    * The album access service.
    *
-   * @var \Drupal\media_album_av\Access\AlbumMediaAccess
+   * @var \Drupal\media_album_av_common\Access\AlbumMediaAccess
    */
   protected $albumAccess;
 
@@ -106,7 +106,7 @@ class ImageStyleProxyController extends ControllerBase {
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('entity_type.manager'),
-      $container->get('media_album_av.album_access'),
+      $container->get('media_album_av_common.album_file_access'),
       $container->get('media_album_av_common.derivative_placement'),
       $container->get('file_system'),
       $container->get('lock'),

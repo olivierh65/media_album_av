@@ -26,6 +26,7 @@ thumbnail_storage_field: field_mav_thumbnail_storage
 grouping_config_field: field_media_album_av_grouping
 prefered_thumbnail_storage: local
 export_retention_hours: 24
+lscache_enabled: true
 log_levels:
   media_album_av: warning
   media_album_av_common: warning

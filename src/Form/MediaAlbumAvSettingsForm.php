@@ -485,7 +485,29 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     ];
 
     // ==========================================
-    // 1e. UPLOAD (chunk size)
+    // 1e. CACHE (LiteSpeed / LSCache headers)
+    // ==========================================
+    $form['cache'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Cache (LiteSpeed)'),
+      '#group' => 'tabs',
+      '#open' => FALSE,
+    ];
+
+    $form['cache']['description'] = [
+      '#type' => 'markup',
+      '#markup' => '<p>' . $this->t('Inject LiteSpeed cache headers directly on album image responses. The Drupal lscache module is not required; LiteSpeed must have CacheLookup configured. This does not cache full HTML pages.') . '</p>',
+    ];
+
+    $form['cache']['lscache_enabled'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Enable LiteSpeed cache headers'),
+      '#description' => $this->t('Adds X-LiteSpeed-Cache-Control and vary headers on image responses served by the album proxy controllers (private cache, per session). Disable if the site is not served by LiteSpeed.'),
+      '#default_value' => (bool) ($config->get('lscache_enabled') ?? TRUE),
+    ];
+
+    // ==========================================
+    // 1f. UPLOAD (chunk size)
     // ==========================================
     $form['upload'] = [
       '#type' => 'details',
@@ -1083,6 +1105,7 @@ class MediaAlbumAvSettingsForm extends ConfigFormBase {
     $config->set('browser_initial_directory', $values['album']['browser_initial_directory'] ?? 'album');
     $config->set('export_retention_hours', max(0, (int) ($values['export_retention']['export_retention_hours'] ?? 24)));
     $config->set('secure_token_ttl', max(60, min(86400, (int) ($values['security']['secure_token_ttl'] ?? 3600))));
+    $config->set('lscache_enabled', (bool) ($values['cache']['lscache_enabled'] ?? FALSE));
     $config->set('upload_chunk_size_mb', max(1, min(64, (int) ($values['upload']['upload_chunk_size_mb'] ?? 2))));
     $config->set('video_encoder', $values['video']['video_encoder'] ?? 'auto');
     $allowed_levels = ['debug', 'info', 'notice', 'warning', 'error', 'none'];

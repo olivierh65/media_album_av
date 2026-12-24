@@ -130,3 +130,7 @@ media_album_av.settings:
       type: integer
       label: 'Upload chunk size (MB)'
       default: 2
+    lscache_enabled:
+      type: boolean
+      label: 'Enable LiteSpeed cache headers for album media'
+      default: true

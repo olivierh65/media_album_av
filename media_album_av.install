@@ -2374,3 +2374,19 @@ function media_album_av_update_10324(): string {
 function media_album_av_update_10325(): string {
   return media_album_av_update_10324();
 }
+
+/**
+ * Adds the LiteSpeed cache header toggle to media_album_av.settings.
+ *
+ * The existing LiteSpeedImageCacheSubscriber always injected image cache
+ * headers. Keep that behavior for upgraded sites while making it explicit
+ * and configurable (the Drupal lscache module is no longer required).
+ */
+function media_album_av_update_10326(): string {
+  $config = \Drupal::configFactory()->getEditable('media_album_av.settings');
+  if ($config->get('lscache_enabled') === NULL) {
+    $config->set('lscache_enabled', TRUE)->save();
+    return t('Enabled LiteSpeed image cache headers in media_album_av.settings.');
+  }
+  return t('LiteSpeed image cache header setting already present.');
+}

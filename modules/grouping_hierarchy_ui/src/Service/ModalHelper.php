@@ -21,7 +21,6 @@ class ModalHelper {
     protected ConfigFactoryInterface $configFactory,
     protected HierarchyManager $hierarchyManager,
     protected EntityTypeManagerInterface $entityTypeManager,
-    protected ?TaxonomyHierarchyProvider $provider = NULL,
     protected ?CommonProvider $commonProvider = NULL,
   ) {}
 

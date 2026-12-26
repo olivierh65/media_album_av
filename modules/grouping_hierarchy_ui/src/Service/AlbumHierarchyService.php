@@ -33,8 +33,6 @@ class AlbumHierarchyService {
     protected AlbumGroupingFieldsService $groupingFieldsService,
     protected ?CommonProvider $commonProvider = NULL,
     protected ?CommonSaver $commonSaver = NULL,
-    protected ?TaxonomyHierarchyProvider $provider = NULL,
-    protected ?TaxonomyHierarchySaver $saver = NULL,
   ) {}
 
   /**
@@ -53,10 +51,10 @@ class AlbumHierarchyService {
   }
 
   /**
-   * Provider (source unique de lecture). Lazy pour compatibilité.
+   * Provider (source unique de lecture).
    */
   protected function provider(): CommonProvider {
-    return $this->commonProvider ?? $this->provider ?? $this->commonProvider();
+    return $this->commonProvider ?? $this->commonProvider();
   }
 
   /**
@@ -70,10 +68,10 @@ class AlbumHierarchyService {
   }
 
   /**
-   * Saver (écriture). Lazy pour compatibilité.
+   * Saver (écriture).
    */
   protected function saver(): CommonSaver {
-    return $this->commonSaver ?? $this->saver ?? $this->commonSaver();
+    return $this->commonSaver ?? $this->commonSaver();
   }
 
   /**

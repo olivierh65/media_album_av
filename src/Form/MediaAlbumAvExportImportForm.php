@@ -440,7 +440,7 @@ class MediaAlbumAvExportImportForm extends FormBase {
           'nid' => (int) ($results['nid'] ?? 0),
           'label' => basename($archive_uri),
           'basename' => preg_replace('/\.part\d+$/', '', basename($archive_uri)),
-          'size' => format_size($size),
+          'size' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($size), fn() => format_size($size)),
           'bytes' => $size,
           'multipart' => $multipart,
           'auto' => $auto_download,
@@ -628,14 +628,14 @@ class MediaAlbumAvExportImportForm extends FormBase {
       if ($needed > 0 && $free !== FALSE && $free < $needed) {
         $this->messenger()->addError($this->t('Not enough disk space for import on @scheme: need ~@need free, only @free available on @path. Free up space or switch staging storage. The upload itself is kept and can be resumed.', [
           '@scheme' => $staging_scheme . '://',
-          '@need' => format_size($needed),
-          '@free' => format_size($free),
+          '@need' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($needed), fn() => format_size($needed)),
+          '@free' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($free), fn() => format_size($free)),
           '@path' => $staging_real,
         ]));
         \Drupal::logger('media_album_av')->error('Import refused: need ~@need free on @scheme, only @free available.', [
-          '@need' => format_size($needed),
+          '@need' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($needed), fn() => format_size($needed)),
           '@scheme' => $staging_scheme . '://',
-          '@free' => format_size($free),
+          '@free' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($free), fn() => format_size($free)),
         ]);
         return;
       }

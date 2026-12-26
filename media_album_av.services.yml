@@ -17,7 +17,7 @@ services:
 
   media_album_av.file_inspector:
     class: Drupal\media_album_av\Service\MediaAlbumAvFileInspector
-    arguments: ['@entity_type.manager', '@stream_wrapper_manager', '@config.factory', '@logger.factory', '@s3fs', '@?media_album_s3.remote_file_status']
+    arguments: ['@entity_type.manager', '@stream_wrapper_manager', '@config.factory', '@logger.factory', '@?s3fs', '@?media_album_s3.remote_file_status']
 
   media_album_av.integrity_checker:
     class: Drupal\media_album_av\Service\MediaAlbumAvIntegrityChecker

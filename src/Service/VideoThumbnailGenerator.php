@@ -272,7 +272,7 @@ class VideoThumbnailGenerator {
       $thumbnail_size = @filesize($temp_file);
 
       // Move temporary file to destination.
-      if (!$this->fileSystem->move($temp_file, $destination_uri, FileSystemInterface::EXISTS_REPLACE)) {
+      if (!$this->fileSystem->move($temp_file, $destination_uri, \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.3.0', fn() => \Drupal\Core\File\FileExists::Replace, fn() => FileSystemInterface::EXISTS_REPLACE))) {
         $this->logger->error('Failed to move video thumbnail from @src to @dst', [
           '@src' => $temp_file,
           '@dst' => $destination_uri,

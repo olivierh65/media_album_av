@@ -8,7 +8,6 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Url;
 use Drupal\grouping_hierarchy_ui\Service\HierarchyManager;
 use Drupal\grouping_hierarchy_ui\Service\ModalHelper;
-use Drupal\grouping_hierarchy_ui\Service\TaxonomyHierarchySaver;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -21,7 +20,6 @@ class ModalController extends ControllerBase {
   public function __construct(
     protected ModalHelper $modalHelper,
     protected HierarchyManager $hierarchyManager,
-    protected ?TaxonomyHierarchySaver $saver = NULL,
   ) {}
 
   /**
@@ -30,8 +28,7 @@ class ModalController extends ControllerBase {
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('grouping_hierarchy_ui.modal_helper'),
-      $container->get('grouping_hierarchy_ui.hierarchy_manager'),
-      $container->has('grouping_hierarchy_ui.taxonomy_saver') ? $container->get('grouping_hierarchy_ui.taxonomy_saver') : NULL
+      $container->get('grouping_hierarchy_ui.hierarchy_manager')
     );
   }
 
@@ -91,10 +88,10 @@ class ModalController extends ControllerBase {
       ], 400);
     }
     try {
-      // Écriture centralisée dans le saver (source unique d'écriture).
-      $result = $this->saver
-        ? $this->saver->saveGlobalHierarchy($payload)
-        : $this->hierarchyManager->saveFromPayload($payload);
+      // Écriture centralisée : la modale globale persiste l'ordre dans la
+      // State API via le HierarchyManager (le saver déprécié
+      // grouping_hierarchy_ui.taxonomy_saver déléguait aux mêmes écritures).
+      $result = $this->hierarchyManager->saveFromPayload($payload);
       return new JsonResponse($result);
     } catch (\Throwable $e) {
       return new JsonResponse([

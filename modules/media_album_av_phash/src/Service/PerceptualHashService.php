@@ -332,11 +332,23 @@ class PerceptualHashService {
    * @deprecated Replaced by clusterIdsBySimilarity() for the light table
    *   highlighting (similar images are marked, not reordered). Kept for
    *   backward compatibility only.
+   */
+  public function orderIdsBySimilarity(array $hashes, array $initial_order): array {
+    @trigger_error(__METHOD__ . '() is deprecated in media_album_av_phash:2.0.0 and is removed from media_album_av_phash:3.0.0. Use ' . __CLASS__ . '::chainIdsBySimilarity() instead.', E_USER_DEPRECATED);
+    return $this->chainIdsBySimilarity($hashes, $initial_order);
+  }
+
+  /**
+   * Orders ids by visual similarity (greedy nearest-neighbour chain).
    *
    * Starts from the first id of the initial order that has a fingerprint,
    * then repeatedly appends the still-unused fingerprint closest to the
    * last one (Hamming distance; ties keep the initial order). Ids without
    * a fingerprint are appended last, in their initial order.
+   *
+   * This is the ordering primitive used by reorderNodeBySimilarity(); for
+   * the light table highlighting prefer clusterIdsBySimilarity(), which
+   * marks similar images instead of reordering them.
    *
    * @param array $hashes
    *   Map of id => hex fingerprint (or NULL/empty when unknown).
@@ -346,7 +358,7 @@ class PerceptualHashService {
    * @return array
    *   The ids in similarity order.
    */
-  public function orderIdsBySimilarity(array $hashes, array $initial_order): array {
+  public function chainIdsBySimilarity(array $hashes, array $initial_order): array {
     $order = array_values(array_unique(array_merge($initial_order, array_keys($hashes))));
     $position = array_flip($order);
     $with_hash = [];
@@ -929,7 +941,7 @@ class PerceptualHashService {
       $summary['message'] = 'This album contains no media.';
       return $summary;
     }
-    $ordered = $this->orderIdsBySimilarity($data['hashes'], $ids);
+    $ordered = $this->chainIdsBySimilarity($data['hashes'], $ids);
     if ($ordered === $ids) {
       $summary['success'] = TRUE;
       $summary['message'] = 'Order unchanged (already sorted by similarity).';

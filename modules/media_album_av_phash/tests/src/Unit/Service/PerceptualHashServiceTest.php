@@ -40,7 +40,7 @@ class PerceptualHashServiceTest extends UnitTestCase {
   }
 
   /**
-   * @covers ::orderIdsBySimilarity
+   * @covers ::chainIdsBySimilarity
    */
   public function testOrderIdsBySimilarityChain(): void {
     $service = $this->createService();
@@ -50,13 +50,13 @@ class PerceptualHashServiceTest extends UnitTestCase {
       3 => '0000000000000001',
       4 => NULL,
     ];
-    $ordered = $service->orderIdsBySimilarity($hashes, [1, 2, 3, 4]);
+    $ordered = $service->chainIdsBySimilarity($hashes, [1, 2, 3, 4]);
     // Start at 1, nearest is 3 (distance 1), then 2; 4 has no hash: last.
     $this->assertSame([1, 3, 2, 4], $ordered);
   }
 
   /**
-   * @covers ::orderIdsBySimilarity
+   * @covers ::chainIdsBySimilarity
    */
   public function testOrderIdsBySimilarityStartsAtFirstHashed(): void {
     $service = $this->createService();
@@ -65,7 +65,7 @@ class PerceptualHashServiceTest extends UnitTestCase {
       2 => 'ffffffffffffffff',
       3 => '0000000000000000',
     ];
-    $ordered = $service->orderIdsBySimilarity($hashes, [1, 2, 3]);
+    $ordered = $service->chainIdsBySimilarity($hashes, [1, 2, 3]);
     $this->assertSame([2, 3, 1], $ordered);
   }
 

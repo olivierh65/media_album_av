@@ -1436,7 +1436,7 @@ function _media_album_av_rotate_exif_orientation(FileInterface $file) {
         $tmp = \Drupal::service('file_system')->copy(
           $uri,
           'temporary://media_album_av_exif_' . (int) $file->id() . '_' . basename($uri),
-          \Drupal\Core\File\FileSystemInterface::EXISTS_REPLACE
+          \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.3.0', fn() => \Drupal\Core\File\FileExists::Replace, fn() => \Drupal\Core\File\FileSystemInterface::EXISTS_REPLACE)
         );
         $real = $tmp ? \Drupal::service('file_system')->realpath($tmp) : FALSE;
         if ($real && @is_file($real)) {

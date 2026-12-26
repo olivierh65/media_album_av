@@ -7,7 +7,6 @@ namespace Drupal\grouping_hierarchy_ui\Controller;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Url;
 use Drupal\grouping_hierarchy_ui\Service\AlbumHierarchyService;
-use Drupal\grouping_hierarchy_ui\Service\TaxonomyHierarchySaver;
 use Drupal\node\NodeInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -21,7 +20,6 @@ class AlbumHierarchyController extends ControllerBase {
 
   public function __construct(
     protected AlbumHierarchyService $albumHierarchy,
-    protected ?TaxonomyHierarchySaver $saver = NULL,
   ) {}
 
   /**
@@ -29,8 +27,7 @@ class AlbumHierarchyController extends ControllerBase {
    */
   public static function create(ContainerInterface $container) {
     return new static(
-      $container->get('grouping_hierarchy_ui.album_hierarchy'),
-      $container->has('grouping_hierarchy_ui.taxonomy_saver') ? $container->get('grouping_hierarchy_ui.taxonomy_saver') : NULL
+      $container->get('grouping_hierarchy_ui.album_hierarchy')
     );
   }
 
@@ -89,10 +86,10 @@ class AlbumHierarchyController extends ControllerBase {
       return new JsonResponse(['status' => 'error', 'message' => 'Payload JSON invalide.'], 400);
     }
     try {
-      // Écriture centralisée dans le saver (source unique d'écriture).
-      $result = $this->saver
-        ? $this->saver->saveAlbumHierarchy($node, $payload)
-        : $this->albumHierarchy->saveAlbumHierarchy($node, $payload);
+      // Écriture centralisée : AlbumHierarchyService délègue au saver
+      // canonique media_album_av_common.taxonomy_hierarchy_saver (le
+      // grouping_hierarchy_ui.taxonomy_saver déprécié faisait de même).
+      $result = $this->albumHierarchy->saveAlbumHierarchy($node, $payload);
       return new JsonResponse($result);
     }
     catch (\Throwable $e) {

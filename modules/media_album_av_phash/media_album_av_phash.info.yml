@@ -1,7 +1,7 @@
 name: 'Media Album AV Perceptual Hash'
 type: module
 description: "Empreintes perceptuelles des images (intervention/imagehash) : champ de hachage sur les médias image, calcul en batch depuis le dérivé medium, mise en évidence des images similaires dans la light table (cadre coloré + numéro de groupe, sans modifier l'ordre de l'album)."
-core_version_requirement: ^10
+core_version_requirement: ^10 || ^11
 package: Custom
 configure: media_album_av_phash.batch
 dependencies:

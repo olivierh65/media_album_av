@@ -50,9 +50,9 @@ class MediaAlbumAvFileInspector {
   protected LoggerInterface $logger;
 
   /**
-   * The S3fs service.
+   * The optional S3fs service.
    */
-  protected S3fsServiceInterface $s3fsService;
+  protected ?S3fsServiceInterface $s3fsService;
 
   /**
    * Per-request S3 directory listings, keyed by S3 prefix.
@@ -92,7 +92,7 @@ class MediaAlbumAvFileInspector {
     StreamWrapperManagerInterface $stream_wrapper_manager,
     ConfigFactoryInterface $config_factory,
     LoggerChannelFactoryInterface $logger_factory,
-    S3fsServiceInterface $s3fs_service,
+    ?S3fsServiceInterface $s3fs_service = NULL,
     ?RemoteFileStatusService $remote_file_status = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
@@ -276,6 +276,10 @@ class MediaAlbumAvFileInspector {
     if (!array_key_exists($prefix, $this->s3Listings)) {
       try {
         $client = $this->getS3Client();
+        if ($client === NULL) {
+          $this->s3Unavailable = TRUE;
+          return NULL;
+        }
         $bucket = $this->configFactory->get('s3fs.settings')->get('bucket');
         $objects = [];
         $token = NULL;
@@ -317,10 +321,13 @@ class MediaAlbumAvFileInspector {
   /**
    * Builds the S3 client from the current s3fs configuration.
    *
-   * @return \Aws\S3\S3Client
-   *   The S3 client.
+   * @return \Aws\S3\S3Client|null
+   *   The S3 client, or NULL when the optional s3fs service is unavailable.
    */
-  protected function getS3Client(): \Aws\S3\S3Client {
+  protected function getS3Client(): ?\Aws\S3\S3Client {
+    if ($this->s3fsService === NULL) {
+      return NULL;
+    }
     if ($this->s3Client === NULL) {
       $config = $this->configFactory->get('s3fs.settings');
       $this->s3Client = $this->s3fsService->getAmazonS3Client([

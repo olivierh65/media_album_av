@@ -37,7 +37,6 @@ services:
       - '@config.factory'
       - '@grouping_hierarchy_ui.hierarchy_manager'
       - '@entity_type.manager'
-      - '@grouping_hierarchy_ui.taxonomy_provider'
       - '@media_album_av_common.taxonomy_hierarchy_provider'
     public: true
 
@@ -51,6 +50,4 @@ services:
       - '@media_album_av_common.grouping_fields'
       - '@media_album_av_common.taxonomy_hierarchy_provider'
       - '@media_album_av_common.taxonomy_hierarchy_saver'
-      - '@grouping_hierarchy_ui.taxonomy_provider'
-      - '@grouping_hierarchy_ui.taxonomy_saver'
     public: true

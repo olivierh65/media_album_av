@@ -1047,8 +1047,8 @@ class MediaAlbumAvExportImport {
           $context['message'] = t('Reassembling archive: part @i/@n (@written / @total, @pct%).', [
             '@i' => $i + 1,
             '@n' => $n,
-            '@written' => format_size($sandbox['written']),
-            '@total' => format_size($sandbox['total']),
+            '@written' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($sandbox['written']), fn() => format_size($sandbox['written'])),
+            '@total' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($sandbox['total']), fn() => format_size($sandbox['total'])),
             '@pct' => $sandbox['total'] > 0 ? round($sandbox['written'] / $sandbox['total'] * 100, 1) : 0,
           ]);
           return NULL; // Pas terminé : $context['finished'] < 1.
@@ -1061,8 +1061,8 @@ class MediaAlbumAvExportImport {
       $context['message'] = t('Reassembling archive: part @i/@n done (@written / @total).', [
         '@i' => $i + 1,
         '@n' => $n,
-        '@written' => format_size($sandbox['written']),
-        '@total' => format_size($sandbox['total']),
+        '@written' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($sandbox['written']), fn() => format_size($sandbox['written'])),
+        '@total' => \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.2.0', fn() => \Drupal\Core\StringTranslation\ByteSizeMarkup::create($sandbox['total']), fn() => format_size($sandbox['total'])),
       ]);
     }
 

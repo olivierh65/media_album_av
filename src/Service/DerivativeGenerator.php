@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av\Service;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Image\ImageFactory;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -63,6 +64,13 @@ class DerivativeGenerator {
   protected ?RemoteFileStatusService $remoteFileStatus;
 
   /**
+   * The config factory.
+   *
+   * @var \Drupal\Core\Config\ConfigFactoryInterface|null
+   */
+  protected ?ConfigFactoryInterface $configFactory;
+
+  /**
    * Local copies of S3-backed sources, keyed by source URI.
    *
    * A remote source is downloaded at most once per request: the same image
@@ -76,12 +84,13 @@ class DerivativeGenerator {
   /**
    * Constructs a DerivativeGenerator object.
    */
-  public function __construct(ImageFactory $image_factory, FileSystemInterface $file_system, StreamWrapperManagerInterface $stream_wrapper_manager, LoggerChannelFactoryInterface $logger_factory, ?RemoteFileStatusService $remote_file_status = NULL) {
+  public function __construct(ImageFactory $image_factory, FileSystemInterface $file_system, StreamWrapperManagerInterface $stream_wrapper_manager, LoggerChannelFactoryInterface $logger_factory, ?RemoteFileStatusService $remote_file_status = NULL, ?ConfigFactoryInterface $config_factory = NULL) {
     $this->imageFactory = $image_factory;
     $this->fileSystem = $file_system;
     $this->streamWrapperManager = $stream_wrapper_manager;
     $this->loggerFactory = $logger_factory;
     $this->remoteFileStatus = $remote_file_status;
+    $this->configFactory = $config_factory;
   }
 
   /**
@@ -147,6 +156,13 @@ class DerivativeGenerator {
    */
   public function generateFromLocal(ImageStyleInterface $style, string $local_path, string $derivative_uri): bool {
     if (!is_file($local_path) || !is_readable($local_path)) {
+      $this->loggerFactory->get('media_album_av')->warning(
+        'Local source file not found or unreadable: @path. Skipping derivative @derivative.',
+        [
+          '@path' => $local_path,
+          '@derivative' => $derivative_uri,
+        ]
+      );
       return FALSE;
     }
     if ($this->derivativeExists($derivative_uri)) {
@@ -184,10 +200,12 @@ class DerivativeGenerator {
   protected function createWithoutChmod(ImageStyleInterface $style, string $source_uri, string $derivative_uri): bool {
     $image = $this->imageFactory->get($source_uri);
     if (!$image->isValid()) {
+      $resolved_path = $this->describeSourcePath($source_uri);
       $this->loggerFactory->get('media_album_av')->warning(
-        'Skipping derivative for unreadable source @source (@derivative). The source file may be corrupted.',
+        'Source file not found or unreadable: @source (resolved path: @path). Skipping derivative @derivative.',
         [
           '@source' => $source_uri,
+          '@path' => $resolved_path,
           '@derivative' => $derivative_uri,
         ]
       );
@@ -247,6 +265,25 @@ class DerivativeGenerator {
   }
 
   /**
+   * Returns the resolved path of a source URI for diagnostics.
+   *
+   * S3-backed sources include the bucket and computed object key so a
+   * misconfigured bucket, root_folder or key_prefix can be diagnosed from
+   * the log message.
+   */
+  protected function describeSourcePath(string $source_uri): string {
+    if ($this->remoteFileStatus !== NULL && $this->remoteFileStatus->isS3Uri($source_uri)) {
+      $key = $this->remoteFileStatus->getS3Key($source_uri);
+      if ($key !== NULL && $key !== '') {
+        $bucket = $this->configFactory?->get('s3fs.settings')->get('bucket');
+        return is_string($bucket) && $bucket !== '' ? 's3://' . $bucket . '/' . $key : $key;
+      }
+    }
+    $real_path = $this->fileSystem->realpath($source_uri);
+    return $real_path ?: $source_uri;
+  }
+
+  /**
    * Returns TRUE when the derivative is known to exist.
    *
    * An unknown status (S3 unreachable) counts as "not there": regenerating
@@ -283,6 +320,14 @@ class DerivativeGenerator {
     $temp_uri = 'temporary://derivative_source_' . hash('sha256', $source_uri) . '.' . $extension;
 
     if (!$this->copyWithRetries($source_uri, $temp_uri)) {
+      $this->loggerFactory->get('media_album_av')->debug(
+        'Unable to copy remote source @source (resolved path: @path) to @temp; trying direct generation.',
+        [
+          '@source' => $source_uri,
+          '@path' => $this->describeSourcePath($source_uri),
+          '@temp' => $temp_uri,
+        ]
+      );
       return $this->localSources[$source_uri] = NULL;
     }
 

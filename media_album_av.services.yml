@@ -29,7 +29,7 @@ services:
 
   media_album_av.derivative_generator:
     class: Drupal\media_album_av\Service\DerivativeGenerator
-    arguments: ['@image.factory', '@file_system', '@stream_wrapper_manager', '@logger.factory', '@?media_album_s3.remote_file_status']
+    arguments: ['@image.factory', '@file_system', '@stream_wrapper_manager', '@logger.factory', '@?media_album_s3.remote_file_status', '@config.factory']
 
   media_album_av.video_thumbnail_generator:
     class: Drupal\media_album_av\Service\VideoThumbnailGenerator

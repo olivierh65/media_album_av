@@ -190,6 +190,24 @@ class ImageStyleProxyController extends ControllerBase {
         return;
       }
 
+      // A source file known to be missing or unreadable is a 404 (same
+      // policy as core ImageStyleDownloadController), not a server error:
+      // the media references a file that no longer exists in storage, so
+      // there is nothing to derive. An unknown remote status never takes
+      // this branch (DerivativeGenerator::sourceIsKnownAbsent()): the
+      // generation runs below and its failure then stays a 500.
+      if ($this->derivativeGenerator->sourceIsKnownAbsent($source_uri)) {
+        $this->getLogger('media_album_av')->warning(
+          'Source file not found or unreadable: @source (resolved path: @path). Returning 404 for derivative @derivative.',
+          [
+            '@source' => $source_uri,
+            '@path' => $this->derivativeGenerator->describeSourcePath($source_uri),
+            '@derivative' => $derivative_uri,
+          ]
+        );
+        throw new NotFoundHttpException('Source file not found or unreadable.');
+      }
+
       if (!$this->derivativeGenerator->generate($style, $source_uri, $derivative_uri)) {
         throw new HttpException(500, 'Impossible de générer la vignette.');
       }

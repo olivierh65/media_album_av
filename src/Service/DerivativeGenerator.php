@@ -265,13 +265,44 @@ class DerivativeGenerator {
   }
 
   /**
+   * Returns TRUE when the source file is known to be absent or unreadable.
+   *
+   * Lets callers answer 404 (not a server error) before attempting a
+   * generation whose source no longer exists in storage — same policy as
+   * core ImageStyleDownloadController. An UNKNOWN remote status (S3
+   * unreachable) never answers TRUE: an unproven absence must not become
+   * a wrong 404, the generation runs instead and its own failure then
+   * surfaces to the caller.
+   *
+   * @param string $source_uri
+   *   The source file URI.
+   *
+   * @return bool
+   *   TRUE only when the source is known to be missing or unreadable.
+   */
+  public function sourceIsKnownAbsent(string $source_uri): bool {
+    if ($this->remoteFileStatus !== NULL) {
+      $status = $this->remoteFileStatus->getStatus($source_uri);
+      if (!$status['known']) {
+        return FALSE;
+      }
+      return $status['exists'] === FALSE || !empty($status['is_directory']);
+    }
+
+    clearstatcache(TRUE, $source_uri);
+    return !is_file($source_uri) || !is_readable($source_uri);
+  }
+
+  /**
    * Returns the resolved path of a source URI for diagnostics.
    *
    * S3-backed sources include the bucket and computed object key so a
    * misconfigured bucket, root_folder or key_prefix can be diagnosed from
-   * the log message.
+   * the log message. Public so callers logging a missing source (ex: the
+   * secure image style proxy's 404) can resolve the same diagnostic path
+   * as the internal warnings.
    */
-  protected function describeSourcePath(string $source_uri): string {
+  public function describeSourcePath(string $source_uri): string {
     if ($this->remoteFileStatus !== NULL && $this->remoteFileStatus->isS3Uri($source_uri)) {
       $key = $this->remoteFileStatus->getS3Key($source_uri);
       if ($key !== NULL && $key !== '') {

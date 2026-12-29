@@ -1,0 +1,21 @@
+uuid: a686b1e0-93de-46ad-8ddb-f24bd736d9a9
+langcode: fr
+status: true
+dependencies:
+  module:
+    - node
+    - options
+id: node.field_mav_image_style
+field_name: field_mav_image_style
+entity_type: node
+type: list_string
+settings:
+  allowed_values: {  }
+  allowed_values_function: media_album_av_image_style_options
+module: options
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

@@ -1,8 +1,14 @@
 uuid: 4490c5c2-e920-40aa-941d-79e251b1fc54
-langcode: en
+langcode: fr
 status: true
 dependencies:
   config:
+    - field.field.node.media_album_av.field_mav_caption_field
+    - field.field.node.media_album_av.field_mav_image_style
+    - field.field.node.media_album_av.field_mav_light_table_style
+    - field.field.node.media_album_av.field_mav_media_caption_field
+    - field.field.node.media_album_av.field_mav_thumbnail_storage
+    - field.field.node.media_album_av.field_mav_thumbnail_style
     - field.field.node.media_album_av.field_media_album_av_authors
     - field.field.node.media_album_av.field_media_album_av_date
     - field.field.node.media_album_av.field_media_album_av_description
@@ -12,13 +18,12 @@ dependencies:
     - field.field.node.media_album_av.field_media_album_av_grouping
     - field.field.node.media_album_av.field_media_album_av_media
     - field.field.node.media_album_av.field_media_album_av_storage
-    - field.field.node.media_album_av.field_mav_thumbnail_storage
     - node.type.media_album_av
   module:
     - datetime
     - media_album_av_common
     - options
-    - text
+    - text_with_summary
 _core:
   default_config_hash: qM_C0yDLSX8YIh7eX67ggOyACzV_ow6EUdahnqBLlU8
 id: node.media_album_av.default
@@ -26,6 +31,42 @@ targetEntityType: node
 bundle: media_album_av
 mode: default
 content:
+  field_mav_caption_field:
+    type: options_select
+    weight: 12
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_image_style:
+    type: options_select
+    weight: 10
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_light_table_style:
+    type: options_select
+    weight: 9
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_media_caption_field:
+    type: options_select
+    weight: 13
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_thumbnail_storage:
+    type: options_select
+    weight: 28
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_mav_thumbnail_style:
+    type: options_select
+    weight: 11
+    region: content
+    settings: {  }
+    third_party_settings: {  }
   field_media_album_av_authors:
     type: string_textarea
     weight: 5
@@ -86,18 +127,6 @@ content:
     region: content
     settings: {  }
     third_party_settings: {  }
-  field_media_album_av_storage:
-    type: options_select
-    weight: 27
-    region: content
-    settings: {  }
-    third_party_settings: {  }
-  field_mav_thumbnail_storage:
-    type: options_select
-    weight: 28
-    region: content
-    settings: {  }
-    third_party_settings: {  }
   field_media_album_av_media:
     type: media_album_media_reference_widget
     weight: 8
@@ -107,6 +136,12 @@ content:
       match_limit: 10
       size: 60
       placeholder: ''
+    third_party_settings: {  }
+  field_media_album_av_storage:
+    type: options_select
+    weight: 27
+    region: content
+    settings: {  }
     third_party_settings: {  }
   title:
     type: string_textfield

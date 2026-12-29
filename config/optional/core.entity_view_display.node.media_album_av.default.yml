@@ -19,6 +19,7 @@ dependencies:
     - datetime
     - geocoder_field
     - media
+    - media_album_av
     - text
     - user
 _core:
@@ -85,13 +86,9 @@ content:
     weight: 6
     region: content
   field_media_album_av_media:
-    type: media_thumbnail
+    type: media_album_media_browser_readonly
     label: above
-    settings:
-      image_link: media
-      image_style: medium
-      image_loading:
-        attribute: lazy
+    settings: {  }
     third_party_settings: {  }
     weight: 9
     region: content

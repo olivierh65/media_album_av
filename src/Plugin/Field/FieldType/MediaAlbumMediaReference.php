@@ -18,7 +18,7 @@ use Drupal\Core\TypedData\DataDefinition;
  *   description = @Translation("Entity reference to media with per-album access roles/users."),
  *   category = "reference",
  *   default_widget = "media_album_media_reference_widget",
- *   default_formatter = "entity_reference_label",
+ *   default_formatter = "media_album_media_browser_readonly",
  *   list_class = "\Drupal\Core\Field\EntityReferenceFieldItemList",
  * )
  */

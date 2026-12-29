@@ -2416,3 +2416,101 @@ function media_album_av_update_10327(): string {
     '@count' => $reset,
   ]);
 }
+
+/**
+ * Switches album media view displays to the read-only browser formatter.
+ *
+ * The media_album_media_reference field type had no available formatter in the
+ * Manage display UI (formatters only declared entity_reference). Existing
+ * view displays used media_thumbnail without it being selectable. Move them
+ * to the new read-only formatter that mirrors the form-display media browser.
+ */
+function media_album_av_update_10328(): string {
+  $updated = 0;
+  /** @var \Drupal\Core\Entity\Display\EntityViewDisplayInterface $display */
+  foreach (\Drupal::entityTypeManager()->getStorage('entity_view_display')->loadMultiple() as $display) {
+    if ($display->getTargetEntityTypeId() !== 'node' || $display->getTargetBundle() !== 'media_album_av') {
+      continue;
+    }
+    $component = $display->getComponent('field_media_album_av_media');
+    if (!$component || ($component['type'] ?? '') !== 'media_thumbnail') {
+      continue;
+    }
+    $display->setComponent('field_media_album_av_media', [
+      'type' => 'media_album_media_browser_readonly',
+      'label' => $component['label'] ?? 'above',
+      'settings' => [],
+      'third_party_settings' => $component['third_party_settings'] ?? [],
+      'weight' => $component['weight'] ?? 0,
+      'region' => $component['region'] ?? 'content',
+    ]);
+    $display->save();
+    $updated++;
+  }
+
+  return t('Switched @count album media view display(s) to the read-only media browser formatter.', [
+    '@count' => $updated,
+  ]);
+}
+
+/**
+ * Switches album media form displays to the Vue media browser widget.
+ *
+ * The legacy widget (entity_browser/media_directories_ui) and the default
+ * autocomplete widget do not provide the Vue preview grid with drag/drop
+ * reordering and remove controls. Use the Media Directories Browser (Vue.js)
+ * widget on the album node form when its module is available.
+ */
+function media_album_av_update_10329(): string {
+  $module_handler = \Drupal::moduleHandler();
+  $modules_to_install = [];
+  if (!$module_handler->moduleExists('media_directories_browser')) {
+    if (!\Drupal::service('extension.list.module')->exists('media_directories_browser')) {
+      return t('Media Directories Browser (Vue.js) is not available; album form displays were left unchanged.');
+    }
+    $modules_to_install[] = 'media_directories_browser';
+  }
+  if (!$module_handler->moduleExists('media_album_av_browser_vue')) {
+    $modules_to_install[] = 'media_album_av_browser_vue';
+  }
+  if ($modules_to_install) {
+    try {
+      \Drupal::service('module_installer')->install($modules_to_install);
+    }
+    catch (\Throwable $e) {
+      return t('Could not enable @modules: @message. Album form displays were left unchanged.', [
+        '@modules' => implode(', ', $modules_to_install),
+        '@message' => $e->getMessage(),
+      ]);
+    }
+  }
+
+  $updated = 0;
+  /** @var \Drupal\Core\Entity\Display\EntityFormDisplayInterface $display */
+  foreach (\Drupal::entityTypeManager()->getStorage('entity_form_display')->loadMultiple() as $display) {
+    if ($display->getTargetEntityTypeId() !== 'node' || $display->getTargetBundle() !== 'media_album_av') {
+      continue;
+    }
+    $component = $display->getComponent('field_media_album_av_media');
+    if (!$component || !in_array($component['type'] ?? '', ['media_album_media_browser', 'media_album_media_reference_widget'], TRUE)) {
+      continue;
+    }
+    $display->setComponent('field_media_album_av_media', [
+      'type' => 'media_album_media_browser_vue',
+      'weight' => $component['weight'] ?? 8,
+      'region' => $component['region'] ?? 'content',
+      'settings' => [
+        'collapsible' => FALSE,
+        'collapsed' => FALSE,
+        'open_when_empty' => FALSE,
+      ],
+      'third_party_settings' => $component['third_party_settings'] ?? [],
+    ]);
+    $display->save();
+    $updated++;
+  }
+
+  return t('Switched @count album form display(s) to the Vue media browser widget.', [
+    '@count' => $updated,
+  ]);
+}

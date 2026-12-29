@@ -346,6 +346,22 @@ function media_album_av_media_caption_field_options($definition, $entity = NULL,
 }
 
 /**
+ * Implements hook_field_formatter_info_alter().
+ *
+ * Exposes entity_reference formatters (including media_thumbnail and
+ * entity_reference_entity_view) for our media_album_media_reference field
+ * type, which extends EntityReferenceItem but is a distinct field type ID.
+ */
+function media_album_av_field_formatter_info_alter(array &$info): void {
+  foreach ($info as &$definition) {
+    $field_types = $definition['field_types'] ?? [];
+    if (in_array('entity_reference', $field_types, TRUE) && !in_array('media_album_media_reference', $field_types, TRUE)) {
+      $definition['field_types'][] = 'media_album_media_reference';
+    }
+  }
+}
+
+/**
  * Implements hook_theme().
  *
  * @return array<string, array{variables: array<string, mixed>, template: string}>

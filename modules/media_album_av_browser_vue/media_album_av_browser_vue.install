@@ -6,6 +6,38 @@
  */
 
 /**
+ * Implements hook_install().
+ *
+ * Switches album form displays to this module's Vue browser widget with the
+ * media details collapsible and collapsed by default, matching the grouping
+ * hierarchy widget behaviour.
+ */
+function media_album_av_browser_vue_install(): void {
+  /** @var \Drupal\Core\Entity\Display\EntityFormDisplayInterface $display */
+  foreach (\Drupal::entityTypeManager()->getStorage('entity_form_display')->loadMultiple() as $display) {
+    if ($display->getTargetEntityTypeId() !== 'node' || $display->getTargetBundle() !== 'media_album_av') {
+      continue;
+    }
+    $component = $display->getComponent('field_media_album_av_media');
+    if (!$component) {
+      continue;
+    }
+    $display->setComponent('field_media_album_av_media', [
+      'type' => 'media_album_media_browser_vue',
+      'weight' => $component['weight'] ?? 8,
+      'region' => $component['region'] ?? 'content',
+      'settings' => [
+        'collapsible' => TRUE,
+        'collapsed' => TRUE,
+        'open_when_empty' => FALSE,
+      ],
+      'third_party_settings' => $component['third_party_settings'] ?? [],
+    ]);
+    $display->save();
+  }
+}
+
+/**
  * Implements hook_uninstall().
  *
  * Reverts album form displays still using our widget to the field type's

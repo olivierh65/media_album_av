@@ -1,0 +1,21 @@
+uuid: d13435f1-cde2-4852-8682-f42b770db723
+langcode: fr
+status: true
+dependencies:
+  module:
+    - node
+    - options
+id: node.field_mav_caption_field
+field_name: field_mav_caption_field
+entity_type: node
+type: list_string
+settings:
+  allowed_values: {  }
+  allowed_values_function: media_album_av_caption_field_options
+module: options
+locked: false
+cardinality: 1
+translatable: false
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

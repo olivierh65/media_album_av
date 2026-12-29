@@ -2514,3 +2514,105 @@ function media_album_av_update_10329(): string {
     '@count' => $updated,
   ]);
 }
+
+/**
+ * Collapses album media details and aligns album display field weights.
+ *
+ * Match the active album content type field order in config/optional for
+ * future installs, and make the Vue media browser field collapsible and
+ * collapsed by default like the grouping hierarchy field.
+ */
+function media_album_av_update_10330(): string {
+  $form_weights = [
+    'title' => 0,
+    'field_media_album_av_description' => 1,
+    'field_media_album_av_event' => 2,
+    'field_media_album_av_date' => 4,
+    'field_media_album_av_authors' => 5,
+    'field_media_album_av_directory' => 6,
+    'field_media_album_av_grouping' => 7,
+    'field_media_album_av_media' => 8,
+    'field_mav_light_table_style' => 9,
+    'field_mav_image_style' => 10,
+    'field_mav_thumbnail_style' => 11,
+    'field_mav_caption_field' => 12,
+    'field_mav_media_caption_field' => 13,
+    'field_media_album_av_event_group' => 26,
+    'field_media_album_av_storage' => 27,
+    'field_mav_thumbnail_storage' => 28,
+  ];
+  $view_weights = [
+    'field_media_album_av_description' => 0,
+    'field_media_album_av_date' => 1,
+    'field_media_album_av_event' => 3,
+    'field_media_album_av_authors' => 4,
+    'field_media_album_av_directory' => 5,
+    'field_media_album_av_grouping' => 6,
+    'field_media_album_av_event_group' => 8,
+    'field_mav_image_style' => 9,
+    'field_media_album_av_media' => 9,
+    'field_mav_thumbnail_style' => 10,
+  ];
+
+  $media_updated = 0;
+  $weight_updated = 0;
+
+  /** @var \Drupal\Core\Entity\Display\EntityFormDisplayInterface $display */
+  foreach (\Drupal::entityTypeManager()->getStorage('entity_form_display')->loadMultiple() as $display) {
+    if ($display->getTargetEntityTypeId() !== 'node' || $display->getTargetBundle() !== 'media_album_av') {
+      continue;
+    }
+    $changed = FALSE;
+    $component = $display->getComponent('field_media_album_av_media');
+    if ($component && ($component['type'] ?? '') === 'media_album_media_browser_vue') {
+      $settings = $component['settings'] ?? [];
+      if (($settings['collapsible'] ?? FALSE) !== TRUE || ($settings['collapsed'] ?? FALSE) !== TRUE || ($settings['open_when_empty'] ?? FALSE) !== FALSE) {
+        $component['settings'] = array_merge($settings, [
+          'collapsible' => TRUE,
+          'collapsed' => TRUE,
+          'open_when_empty' => FALSE,
+        ]);
+        $display->setComponent('field_media_album_av_media', $component);
+        $media_updated++;
+        $changed = TRUE;
+      }
+    }
+    foreach ($form_weights as $field_name => $weight) {
+      $component = $display->getComponent($field_name);
+      if ($component && ($component['weight'] ?? NULL) !== $weight) {
+        $component['weight'] = $weight;
+        $display->setComponent($field_name, $component);
+        $weight_updated++;
+        $changed = TRUE;
+      }
+    }
+    if ($changed) {
+      $display->save();
+    }
+  }
+
+  /** @var \Drupal\Core\Entity\Display\EntityViewDisplayInterface $display */
+  foreach (\Drupal::entityTypeManager()->getStorage('entity_view_display')->loadMultiple() as $display) {
+    if ($display->getTargetEntityTypeId() !== 'node' || $display->getTargetBundle() !== 'media_album_av') {
+      continue;
+    }
+    $changed = FALSE;
+    foreach ($view_weights as $field_name => $weight) {
+      $component = $display->getComponent($field_name);
+      if ($component && ($component['weight'] ?? NULL) !== $weight) {
+        $component['weight'] = $weight;
+        $display->setComponent($field_name, $component);
+        $weight_updated++;
+        $changed = TRUE;
+      }
+    }
+    if ($changed) {
+      $display->save();
+    }
+  }
+
+  return t('Collapsed @media album media field(s) and aligned @weights display component weight(s).', [
+    '@media' => $media_updated,
+    '@weights' => $weight_updated,
+  ]);
+}

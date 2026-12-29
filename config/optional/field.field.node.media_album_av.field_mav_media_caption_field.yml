@@ -1,0 +1,21 @@
+uuid: 0a91de91-76cb-43d1-b456-77fe8dc09fff
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_mav_media_caption_field
+    - node.type.media_album_av
+  module:
+    - options
+id: node.media_album_av.field_mav_media_caption_field
+field_name: field_mav_media_caption_field
+entity_type: node
+bundle: media_album_av
+label: 'Media caption field'
+description: 'Caption configuration of the album, outside the grouping JSON.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: list_string

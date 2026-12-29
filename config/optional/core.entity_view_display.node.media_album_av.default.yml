@@ -1,8 +1,14 @@
 uuid: 69a0fec8-0715-4a9c-962f-c798334085cb
-langcode: en
+langcode: fr
 status: true
 dependencies:
   config:
+    - field.field.node.media_album_av.field_mav_caption_field
+    - field.field.node.media_album_av.field_mav_image_style
+    - field.field.node.media_album_av.field_mav_light_table_style
+    - field.field.node.media_album_av.field_mav_media_caption_field
+    - field.field.node.media_album_av.field_mav_thumbnail_storage
+    - field.field.node.media_album_av.field_mav_thumbnail_style
     - field.field.node.media_album_av.field_media_album_av_authors
     - field.field.node.media_album_av.field_media_album_av_date
     - field.field.node.media_album_av.field_media_album_av_description
@@ -12,14 +18,13 @@ dependencies:
     - field.field.node.media_album_av.field_media_album_av_grouping
     - field.field.node.media_album_av.field_media_album_av_media
     - field.field.node.media_album_av.field_media_album_av_storage
-    - field.field.node.media_album_av.field_mav_thumbnail_storage
     - image.style.medium
     - node.type.media_album_av
   module:
     - datetime
     - geocoder_field
-    - media
     - media_album_av
+    - options
     - text
     - user
 _core:
@@ -29,6 +34,20 @@ targetEntityType: node
 bundle: media_album_av
 mode: default
 content:
+  field_mav_image_style:
+    type: list_default
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 9
+    region: content
+  field_mav_thumbnail_style:
+    type: list_default
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 10
+    region: content
   field_media_album_av_authors:
     type: basic_string
     label: above
@@ -96,8 +115,10 @@ hidden:
   entity_print_view_epub: true
   entity_print_view_pdf: true
   entity_print_view_word_docx: true
-  field_media_album_av_storage: true
+  field_mav_caption_field: true
+  field_mav_light_table_style: true
+  field_mav_media_caption_field: true
   field_mav_thumbnail_storage: true
+  field_media_album_av_storage: true
   langcode: true
   links: true
-

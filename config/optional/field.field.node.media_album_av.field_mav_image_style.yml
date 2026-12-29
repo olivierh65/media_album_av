@@ -1,0 +1,23 @@
+uuid: 44cb533d-5c42-4c3d-8f5f-ecaf13180c1e
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_mav_image_style
+    - node.type.media_album_av
+  module:
+    - options
+id: node.media_album_av.field_mav_image_style
+field_name: field_mav_image_style
+entity_type: node
+bundle: media_album_av
+label: 'Image style (lightbox display)'
+description: 'Derivative used for the large image displayed in the lightbox when clicking a carousel thumbnail.'
+required: false
+translatable: false
+default_value:
+  -
+    value: media_album_av
+default_value_callback: ''
+settings: {  }
+field_type: list_string

@@ -1,0 +1,21 @@
+uuid: 9d31186c-8fa2-4c05-98ad-8f6bb530b6af
+langcode: fr
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_mav_light_table_style
+    - node.type.media_album_av
+  module:
+    - options
+id: node.media_album_av.field_mav_light_table_style
+field_name: field_mav_light_table_style
+entity_type: node
+bundle: media_album_av
+label: 'Light table image style'
+description: 'Derivative used for thumbnails in the media light table.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: list_string

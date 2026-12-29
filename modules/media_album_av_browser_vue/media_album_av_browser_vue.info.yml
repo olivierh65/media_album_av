@@ -1,0 +1,10 @@
+name: 'Media Album AV - Browser (Vue.js)'
+description: 'Exposes the Media Directories Browser (Vue.js) field widget for the Media Album AV media reference field.'
+type: module
+core_version_requirement: ^11 || ^12
+package: Custom
+dependencies:
+  - drupal:media
+  - drupal:node
+  - media_album_av:media_album_av
+  - media_directories_browser:media_directories_browser

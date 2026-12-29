@@ -2390,3 +2390,29 @@ function media_album_av_update_10326(): string {
   }
   return t('LiteSpeed image cache header setting already present.');
 }
+
+/**
+ * Enables the legacy browser UI submodule on upgraded sites.
+ *
+ * The entity_browser/media_directories_ui integration moved from
+ * media_album_av into the media_album_av_browser_ui submodule. Existing
+ * album form displays still reference the media_album_media_browser widget,
+ * so install the submodule when its dependencies are already enabled, or
+ * fall back to the field's default widget otherwise.
+ */
+function media_album_av_update_10327(): string {
+  $module_handler = \Drupal::moduleHandler();
+  if ($module_handler->moduleExists('media_album_av_browser_ui')) {
+    return t('Media Album AV Browser UI (legacy) is already enabled.');
+  }
+
+  if ($module_handler->moduleExists('entity_browser') && $module_handler->moduleExists('media_directories_ui')) {
+    \Drupal::service('module_installer')->install(['media_album_av_browser_ui']);
+    return t('Enabled Media Album AV Browser UI (legacy) and switched the media_directories_modal entity browser widget to album_directory_browser.');
+  }
+
+  $reset = media_album_av_reset_widget_components(['media_album_media_browser']);
+  return t('Legacy browser dependencies are unavailable; reset @count album form display component(s) to the default widget.', [
+    '@count' => $reset,
+  ]);
+}

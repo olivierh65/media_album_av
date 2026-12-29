@@ -1,6 +1,6 @@
 <?php
 
-namespace Drupal\media_album_av\Plugin\EntityBrowser\Widget;
+namespace Drupal\media_album_av_browser_ui\Plugin\EntityBrowser\Widget;
 
 use Drupal\media_directories_ui\Plugin\EntityBrowser\Widget\DirectoryBrowser;
 use Drupal\Core\Form\FormStateInterface;
@@ -13,7 +13,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * @EntityBrowserWidget(
  *   id = "album_directory_browser",
  *   label = @Translation("Album Directory Browser"),
- *   provider = "views",
+ *   provider = "media_album_av_browser_ui",
  *   description = @Translation("Directory browser with album context for pre-filling media fields."),
  *   auto_select = TRUE
  * )
@@ -99,7 +99,7 @@ class AlbumDirectoryBrowser extends DirectoryBrowser {
 
     // Now patch the settings built by the parent.
     if ($album_id) {
-      $form['#attached']['library'][] = 'media_album_av/media-browser-album-context';
+      $form['#attached']['library'][] = 'media_album_av_browser_ui/media-browser-album-context';
       $form['#attached']['drupalSettings']['media_album_av'] = [
         'album_id' => (int) $album_id,
       ];

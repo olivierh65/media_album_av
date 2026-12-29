@@ -1,0 +1,3 @@
+field.widget.settings.media_album_media_browser:
+  type: field.widget.settings.entity_browser_entity_reference
+  label: 'Media Album Media Browser widget settings'

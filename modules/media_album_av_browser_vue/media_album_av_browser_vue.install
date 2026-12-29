@@ -1,0 +1,16 @@
+<?php
+
+/**
+ * @file
+ * Install/uninstall hooks for Media Album AV Browser (Vue.js).
+ */
+
+/**
+ * Implements hook_uninstall().
+ *
+ * Reverts album form displays still using our widget to the field type's
+ * default widget, so the node edit form keeps working without this module.
+ */
+function media_album_av_browser_vue_uninstall(): void {
+  media_album_av_reset_widget_components(['media_album_media_browser_vue']);
+}

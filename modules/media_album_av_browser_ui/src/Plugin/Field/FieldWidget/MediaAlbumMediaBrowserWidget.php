@@ -2,14 +2,15 @@
 
 declare(strict_types=1);
 
-namespace Drupal\media_album_av\Plugin\Field\FieldWidget;
+namespace Drupal\media_album_av_browser_ui\Plugin\Field\FieldWidget;
 
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\entity_browser\Plugin\Field\FieldWidget\EntityReferenceBrowserWidget;
+use Drupal\media_album_av\Traits\AlbumAccessColumnsTrait;
 
 /**
- * Entity browser widget for media_album_media_reference field.
+ * Entity browser widget for the media_album_media_reference field.
  *
  * Behaves exactly like the standard "entity_browser_entity_reference"
  * widget (media browser modal) but supports the custom
@@ -30,6 +31,8 @@ use Drupal\entity_browser\Plugin\Field\FieldWidget\EntityReferenceBrowserWidget;
  * )
  */
 class MediaAlbumMediaBrowserWidget extends EntityReferenceBrowserWidget {
+
+  use AlbumAccessColumnsTrait;
 
   /**
    * {@inheritdoc}
@@ -53,41 +56,7 @@ class MediaAlbumMediaBrowserWidget extends EntityReferenceBrowserWidget {
     // Preserve existing per-link access columns so saving the node form
     // never wipes rights managed from the dashboard. New links default to
     // public (NULL) / visible (1).
-    $preserved = [];
-    $form_object = $form_state->getFormObject();
-    $entity = ($form_object && method_exists($form_object, 'getEntity')) ? $form_object->getEntity() : NULL;
-    if ($entity && $entity->hasField($this->fieldDefinition->getName())) {
-      foreach ($entity->get($this->fieldDefinition->getName()) as $item) {
-        $mid = (int) ($item->target_id ?? 0);
-        if ($mid > 0 && !isset($preserved[$mid])) {
-          $preserved[$mid] = [
-            'allowed_roles' => $item->get('allowed_roles')->getValue(),
-            'allowed_users' => $item->get('allowed_users')->getValue(),
-            'in_album_gallery' => $item->get('in_album_gallery')->getValue(),
-            'visu_public' => $item->get('visu_public')->getValue(),
-          ];
-        }
-      }
-    }
-
-    foreach ($values as &$value) {
-      $mid = (int) ($value['target_id'] ?? 0);
-      if ($mid > 0 && isset($preserved[$mid])) {
-        $value['allowed_roles'] = $preserved[$mid]['allowed_roles'];
-        $value['allowed_users'] = $preserved[$mid]['allowed_users'];
-        $value['in_album_gallery'] = $preserved[$mid]['in_album_gallery'];
-        $value['visu_public'] = $preserved[$mid]['visu_public'];
-      }
-      else {
-        $value['allowed_roles'] = NULL;
-        $value['allowed_users'] = NULL;
-        $value['in_album_gallery'] = 1;
-        $value['visu_public'] = NULL;
-      }
-    }
-    unset($value);
-
-    return $values;
+    return $this->preserveAlbumAccessColumns($values, $form_state);
   }
 
 }

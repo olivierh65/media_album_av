@@ -1,0 +1,409 @@
+<?php
+
+/**
+ * @file
+ * Media Album AV Browser UI (legacy) module.
+ *
+ * Holds the entity_browser / media_directories_ui integration. Keeping it in
+ * its own module means media_album_av has no dependency on the deprecated
+ * media_directories_ui module and can be removed independently.
+ */
+
+use Drupal\Core\Form\FormStateInterface;
+use Drupal\node\NodeInterface;
+
+/**
+ * Implements hook_form_alter().
+ *
+ * Overrides the upload destination of the media_directories_ui add forms when
+ * an album context is present, so files land directly on the album's scheme
+ * and directory tree instead of the field's global uri_scheme.
+ *
+ * Also pre-fills media fields (Directory, Event) with album values.
+ *
+ * @param array<string, mixed> $form
+ *   The form array.
+ */
+function media_album_av_browser_ui_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  if ($form_id !== 'media_directories_add_form' && $form_id !== 'media_directories_combined_upload_form') {
+    return;
+  }
+
+  // Try to get album context from form_state first (preserved across rebuilds).
+  $album_id = $form_state->get('media_album_av_album_id');
+  $directory_tid = $form_state->get('media_album_av_directory_tid');
+  $event_tid = $form_state->get('media_album_av_event_tid');
+
+  // Fallback: hidden form value posted by AJAX callbacks.
+  if ($album_id === NULL) {
+    $posted = $form_state->getValue('media_album_av_album_id');
+    if (is_numeric($posted) && (int) $posted > 0) {
+      $album_id = (int) $posted;
+    }
+  }
+
+  // If not in form_state, try to get from current request (initial AJAX call).
+  if ($album_id === NULL) {
+    $request_album_id = media_album_av_current_album_context();
+    if ($request_album_id !== NULL) {
+      $album_id = $request_album_id;
+    }
+  }
+
+  if ($album_id === NULL) {
+    return;
+  }
+
+  // Load album values once (only when not already cached in form_state).
+  if ($directory_tid === NULL || $event_tid === NULL) {
+    $album = \Drupal\node\Entity\Node::load($album_id);
+    // N3 (résiduelle SEC-10) : ne pas divulguer les term IDs directory/event
+    // d'un album que l'utilisateur ne peut pas voir.
+    if ($album instanceof NodeInterface && $album->access('view')) {
+      if ($directory_tid === NULL && $album->hasField('field_media_album_av_directory') && !$album->get('field_media_album_av_directory')->isEmpty()) {
+        $directory_tid = (int) $album->get('field_media_album_av_directory')->target_id;
+      }
+      if ($event_tid === NULL && $album->hasField('field_media_album_av_event') && !$album->get('field_media_album_av_event')->isEmpty()) {
+        $event_tid = (int) $album->get('field_media_album_av_event')->target_id;
+      }
+    }
+  }
+
+  media_album_av_browser_ui_override_upload_destination($form, $album_id);
+
+  // Store album context in form_state so it survives form rebuilds.
+  $form_state->set('media_album_av_album_id', $album_id);
+  if ($directory_tid !== NULL) {
+    $form_state->set('media_album_av_directory_tid', $directory_tid);
+  }
+  if ($event_tid !== NULL) {
+    $form_state->set('media_album_av_event_tid', $event_tid);
+  }
+
+  // Ensure active_directory is set in form_state for getDirectory().
+  if ($directory_tid > 0) {
+    $form_state->set('active_directory', $directory_tid);
+  }
+
+  // Hidden field carrying album_id through AJAX posts (upload submit,
+  // remove button, save/select). The request query string is lost on
+  // subsequent AJAX callbacks, but posted form values survive.
+  $form['media_album_av_album_id'] = [
+    '#type' => 'hidden',
+    '#value' => $album_id,
+  ];
+
+  // Propagate album_id in the upload/oembed AJAX callbacks so the query
+  // parameter survives the "Select type -> upload" round-trips.
+  // NOTE: FileUploadForm::processUploadElement() is a #process callback that
+  // runs AFTER hook_form_alter and REBUILDS #ajax from scratch, wiping our
+  // query change. So we append our own #process that runs after contrib's
+  // and re-injects album_id.
+  foreach (['container', 'media'] as $container_key) {
+    if (isset($form[$container_key]['upload'])) {
+      $form[$container_key]['upload']['#process'][] = 'media_album_av_browser_ui_process_upload_element_album_id';
+    }
+    if (isset($form[$container_key]['submit'])) {
+      $form[$container_key]['submit']['#process'][] = 'media_album_av_browser_ui_process_upload_element_album_id';
+    }
+  }
+
+  // Step 2: On form rebuild after upload, pre-fill entity form fields.
+  // The media entities are stored in form_state->get('media').
+  $added_media = $form_state->get('media');
+  if (!empty($added_media) && is_array($added_media)) {
+    foreach ($added_media as $delta => $media) {
+      if ($media instanceof \Drupal\media\MediaInterface) {
+        // Set directory field if not already set.
+        if ($directory_tid > 0 && $media->hasField('directory') && $media->get('directory')->isEmpty()) {
+          $media->set('directory', $directory_tid);
+        }
+        // Set event field if not already set.
+        if ($event_tid > 0 && $media->hasField('field_media_album_av_event') && $media->get('field_media_album_av_event')->isEmpty()) {
+          $media->set('field_media_album_av_event', $event_tid);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * #process callback: re-injects album_id into upload AJAX query.
+ *
+ * Runs after FileUploadForm::processUploadElement() which rebuilds #ajax
+ * from scratch. Reads album_id from form_state (set by hook_form_alter).
+ *
+ * @param array<string, mixed> $element
+ *   The upload/submit element.
+ */
+function media_album_av_browser_ui_process_upload_element_album_id(array $element, \Drupal\Core\Form\FormStateInterface $form_state, array &$complete_form): array {
+  $album_id = $form_state->get('media_album_av_album_id');
+  if (empty($album_id)) {
+    return $element;
+  }
+  if (isset($element['#ajax']['options']['query'])) {
+    $element['#ajax']['options']['query']['album_id'] = $album_id;
+  }
+  // The proceed_button is created inside processUploadElement; patch it too.
+  if (isset($element['proceed_button']['#ajax']['options']['query'])) {
+    $element['proceed_button']['#ajax']['options']['query']['album_id'] = $album_id;
+  }
+  return $element;
+}
+
+/**
+ * Implements hook_link_alter().
+ *
+ * Preserves the album context on the media type tabs of the "Add media"
+ * modal (links built by media_directories_ui_preprocess_media_directories_add
+ * without album_id). Without this, clicking a type tab reloads the upload
+ * form without album_id and the pre-fill context is lost.
+ *
+ * @param array<string, mixed> $variables
+ *   The link variables (text, url, options).
+ */
+function media_album_av_browser_ui_link_alter(array &$variables): void {
+  $url = $variables['url'] ?? NULL;
+  if (!$url instanceof \Drupal\Core\Url || !$url->isRouted()) {
+    return;
+  }
+  if ($url->getRouteName() !== 'media_directories_ui.media.add') {
+    return;
+  }
+  $options = $url->getOptions();
+  if (!empty($options['query']['album_id'])) {
+    return;
+  }
+  $album_id = media_album_av_current_album_context();
+  if ($album_id === NULL) {
+    return;
+  }
+  $options['query']['album_id'] = $album_id;
+  $url->setOptions($options);
+}
+
+/**
+ * Implements hook_field_widget_complete_WIDGET_TYPE_form_alter().
+ *
+ * Pre-fills the Directory and Event widgets inside the "media created but
+ * not yet saved" step of media_directories_ui add forms. hook_form_alter
+ * runs AFTER buildForm, so setting values on the media entity there is too
+ * late: the entity form display has already been built. Widget hooks run
+ * DURING buildForm, before #default_value is resolved.
+ *
+ * Real widget types (from entity_form_display config):
+ * - directory: entity_reference_autocomplete_tags
+ * - field_media_album_av_event: entity_reference_autocomplete
+ */
+function media_album_av_browser_ui_field_widget_complete_entity_reference_autocomplete_form_alter(&$element, FormStateInterface $form_state, $context): void {
+  media_album_av_browser_ui_prefill_media_reference_widget($element, $form_state, $context);
+}
+
+/**
+ * Implements hook_field_widget_complete_WIDGET_TYPE_form_alter().
+ */
+function media_album_av_browser_ui_field_widget_complete_entity_reference_autocomplete_tags_form_alter(&$element, FormStateInterface $form_state, $context): void {
+  media_album_av_browser_ui_prefill_media_reference_widget($element, $form_state, $context);
+}
+
+/**
+ * Sets #default_value on Directory/Event widgets of unsaved album media.
+ *
+ * Complete widget structure: $element['widget'][$delta]['target_id'] where
+ * target_id is an 'entity_autocomplete' element.
+ *
+ * @param array<string, mixed> $element
+ *   The complete field widget element.
+ * @param array<string, mixed> $context
+ *   The widget context (contains 'items' = field item list).
+ */
+function media_album_av_browser_ui_prefill_media_reference_widget(array &$element, FormStateInterface $form_state, array $context = []): void {
+  $album_id = $form_state->get('media_album_av_album_id');
+  if ($album_id === NULL) {
+    $posted = $form_state->getValue('media_album_av_album_id');
+    if (is_numeric($posted) && (int) $posted > 0) {
+      $album_id = (int) $posted;
+    }
+  }
+  if ($album_id === NULL) {
+    $album_id = media_album_av_current_album_context();
+  }
+  if ($album_id === NULL) {
+    return;
+  }
+
+  // Only act inside media_directories_ui add forms.
+  $form_object = $form_state->getFormObject();
+  if (!$form_object instanceof \Drupal\media_directories_ui\Form\AddMediaFormBase) {
+    return;
+  }
+
+  $directory_tid = $form_state->get('media_album_av_directory_tid');
+  $event_tid = $form_state->get('media_album_av_event_tid');
+  if ($directory_tid === NULL || $event_tid === NULL) {
+    $album = \Drupal\node\Entity\Node::load($album_id);
+    // N3 : widget hooks run DURING buildForm, before hook_form_alter's gate.
+    // Re-check view access here so term labels of a non-visible album never
+    // leak through the autocomplete #default_value.
+    if ($album instanceof NodeInterface && $album->access('view')) {
+      if ($directory_tid === NULL && $album->hasField('field_media_album_av_directory') && !$album->get('field_media_album_av_directory')->isEmpty()) {
+        $directory_tid = (int) $album->get('field_media_album_av_directory')->target_id;
+        $form_state->set('media_album_av_directory_tid', $directory_tid);
+      }
+      if ($event_tid === NULL && $album->hasField('field_media_album_av_event') && !$album->get('field_media_album_av_event')->isEmpty()) {
+        $event_tid = (int) $album->get('field_media_album_av_event')->target_id;
+        $form_state->set('media_album_av_event_tid', $event_tid);
+      }
+    }
+    $form_state->set('media_album_av_album_id', $album_id);
+  }
+
+  if (!isset($element['widget']) || !is_array($element['widget'])) {
+    return;
+  }
+
+  foreach ($element['widget'] as $delta => &$widget_element) {
+    if (!is_int($delta) || !is_array($widget_element)) {
+      continue;
+    }
+    // Field name: prefer context items (always set), fallback to element.
+    $field_name = NULL;
+    if (isset($context['items']) && $context['items'] instanceof \Drupal\Core\Field\FieldItemListInterface) {
+      $field_name = $context['items']->getName();
+    }
+    if (empty($field_name)) {
+      $field_name = $widget_element['#field_name'] ?? $element['#field_name'] ?? NULL;
+    }
+    if ($field_name !== 'directory' && $field_name !== 'field_media_album_av_event') {
+      continue;
+    }
+    $tid = $field_name === 'directory' ? $directory_tid : $event_tid;
+    if (empty($tid) || $tid <= 0) {
+      continue;
+    }
+    if (!isset($widget_element['target_id']) || !is_array($widget_element['target_id'])) {
+      continue;
+    }
+    // Do not override an explicit user value or an already set default.
+    if (!empty($widget_element['target_id']['#default_value'])) {
+      continue;
+    }
+    $term = \Drupal\taxonomy\Entity\Term::load($tid);
+    if (!$term) {
+      continue;
+    }
+    // Tags widget expects an array of entities, single autocomplete
+    // expects a single entity.
+    if (!empty($widget_element['target_id']['#tags'])) {
+      $widget_element['target_id']['#default_value'] = [$term];
+    }
+    else {
+      $widget_element['target_id']['#default_value'] = $term;
+    }
+  }
+}
+
+/**
+ * Rewrites the #upload_location of managed_file elements in a form.
+ *
+ * @param array<string, mixed> $form
+ *   The form array.
+ */
+function media_album_av_browser_ui_override_upload_destination(array &$form, int $album_id): void {
+  $policy = \Drupal::service('media_album_av_common.album_storage_resolver')->resolve($album_id);
+  $scheme = $policy['scheme'];
+
+  $directory_path = '';
+  if (!empty($policy['directory_tid']) && \Drupal::moduleHandler()->moduleExists('media_directories')) {
+    $directory_path = trim((string) \Drupal::service('media_album_av_common.directory_service')->buildDirectoryPathFromTerm((int) $policy['directory_tid']), '/');
+  }
+
+  $destination = $scheme . '://' . ($directory_path !== '' ? $directory_path . '/' : '');
+  $destination = rtrim($destination, '/');
+
+  $walker = function (&$element) use ($destination, &$walker) {
+    if (is_array($element) && ($element['#type'] ?? NULL) === 'managed_file' && !empty($element['#upload_location'])) {
+      $element['#upload_location'] = $destination;
+    }
+    if (is_array($element)) {
+      foreach ($element as $key => &$child) {
+        if (is_string($key) && str_starts_with($key, '#')) {
+          continue;
+        }
+        if (is_array($child)) {
+          $walker($child);
+        }
+      }
+    }
+  };
+  $walker($form);
+}
+
+/**
+ * Implements hook_form_entity_browser_media_directories_modal_form_alter().
+ *
+ * Opens the "Select media" browser on the album directory instead of the
+ * root when configured. The root view lists every media and is very slow.
+ *
+ * Also passes the album context as additional widget parameters so that
+ * the media add forms can pre-fill fields.
+ *
+ * @param array<string, mixed> $form
+ *   The form array.
+ */
+function media_album_av_browser_ui_form_entity_browser_media_directories_modal_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  if (\Drupal::config('media_album_av.settings')->get('browser_initial_directory') === 'root') {
+    return;
+  }
+
+  $directory_id = media_album_av_browser_ui_get_browser_initial_directory();
+  if ($directory_id === NULL) {
+    return;
+  }
+
+  // Carry the album context into the browser so uploads started from it
+  // (media add forms) can store files on the album's scheme/directory.
+  $node = \Drupal::routeMatch()->getParameter('node');
+  if ($node instanceof NodeInterface && (int) $node->id() > 0) {
+    $album_id = (int) $node->id();
+
+    // Pass album_id to JavaScript (for AJAX callbacks).
+    $form['#attached']['drupalSettings']['media_album_av'] = [
+      'album_id' => $album_id,
+    ];
+
+    // Pass album context as additional widget parameters so the custom
+    // AlbumDirectoryBrowser widget receives it server-side and passes it
+    // to the media add forms via AJAX query parameters.
+    $form_object = $form_state->getFormObject();
+    if ($form_object instanceof \Drupal\entity_browser\EntityBrowserFormInterface) {
+      $browser = $form_object->getEntityBrowser();
+      $browser->addAdditionalWidgetParameters([
+        'album_id' => $album_id,
+        'album_directory_tid' => $directory_id,
+      ]);
+    }
+  }
+}
+
+/**
+ * Resolves the initial media browser directory for the edited album.
+ *
+ * @return int|null
+ *   The taxonomy term ID, or NULL to keep the default behavior.
+ */
+function media_album_av_browser_ui_get_browser_initial_directory(): ?int {
+  $route_match = \Drupal::routeMatch();
+  $node = $route_match->getParameter('node');
+  if ($node instanceof NodeInterface) {
+    $directory_field = 'field_media_album_av_directory';
+    if ($node->hasField($directory_field) && !$node->get($directory_field)->isEmpty()) {
+      $tid = (int) $node->get($directory_field)->target_id;
+      if ($tid > 0) {
+        return $tid;
+      }
+    }
+  }
+
+  return NULL;
+}

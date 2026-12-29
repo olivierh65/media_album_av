@@ -1,0 +1,8 @@
+media-browser-album-context:
+  version: 1.0
+  js:
+    js/media-browser-album-context.js: {}
+  dependencies:
+    - core/drupal
+    - core/jquery
+    - core/drupalSettings

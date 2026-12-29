@@ -1,0 +1,44 @@
+/**
+ * Read-only media preview grid matching the Media Directories Browser widget.
+ */
+.media-album-av-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mdb-space-sm, 0.75rem);
+}
+
+.media-album-av-readonly:not(:empty) {
+  margin-top: var(--mdb-space-md, 1rem);
+  margin-bottom: 1rem;
+}
+
+.media-album-av-readonly .media-directories-browser-widget__preview-item {
+  position: relative;
+  width: 200px;
+}
+
+.media-album-av-readonly .media-directories-browser-widget__preview-img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.media-album-av-readonly .media-directories-browser-widget__preview-img--placeholder {
+  padding: 30%;
+  object-fit: contain;
+  opacity: 0.5;
+}
+
+.media-album-av-readonly .media-directories-browser-widget__preview-name {
+  display: block;
+  overflow: hidden;
+  padding: var(--mdb-space-xs, 0.25rem) var(--mdb-space-3xs, 0.125rem);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 1.4;
+}

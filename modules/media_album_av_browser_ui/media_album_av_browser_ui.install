@@ -1,0 +1,84 @@
+<?php
+
+/**
+ * @file
+ * Install/uninstall hooks for Media Album AV Browser UI (legacy).
+ */
+
+/**
+ * Implements hook_install().
+ *
+ * The media_directories_ui module ships entity_browser.browser.media_directories_modal
+ * with its own DirectoryBrowser widget. Because that config already exists when
+ * this module is installed, we cannot ship a competing config/install copy:
+ * switch the existing browser widget to our AlbumDirectoryBrowser instead,
+ * which adds album context support.
+ */
+function media_album_av_browser_ui_install(): void {
+  $config = \Drupal::configFactory()->getEditable('entity_browser.browser.media_directories_modal');
+  $widgets = $config->get('widgets');
+
+  if (!is_array($widgets) || empty($widgets)) {
+    $widgets = [
+      'album_directory_browser_widget' => [
+        'settings' => [
+          'submit_text' => 'Select media',
+          'auto_select' => 0,
+        ],
+        'uuid' => 'album_directory_browser_widget',
+        'weight' => -10,
+        'label' => 'Browser',
+        'id' => 'album_directory_browser',
+      ],
+    ];
+    $config->set('widgets', $widgets)->save();
+    return;
+  }
+
+  $changed = FALSE;
+  foreach ($widgets as $uuid => $widget) {
+    if (!is_array($widget)) {
+      continue;
+    }
+    $id = $widget['id'] ?? '';
+    if ($id === 'media_directories_browser_widget' || $id === '') {
+      $widgets[$uuid]['id'] = 'album_directory_browser';
+      $changed = TRUE;
+    }
+  }
+
+  if ($changed) {
+    $config->set('widgets', $widgets)->save();
+  }
+}
+
+/**
+ * Implements hook_uninstall().
+ *
+ * Reverts album form displays still using our widget to the field type's
+ * default widget, and restores the entity browser widget provided by
+ * media_directories_ui when we replaced it in hook_install(), so nothing
+ * keeps referencing plugins from this module after uninstall.
+ */
+function media_album_av_browser_ui_uninstall(): void {
+  media_album_av_reset_widget_components(['media_album_media_browser']);
+
+  $config = \Drupal::configFactory()->getEditable('entity_browser.browser.media_directories_modal');
+  $widgets = $config->get('widgets');
+  if (!is_array($widgets)) {
+    return;
+  }
+
+  $changed = FALSE;
+  foreach ($widgets as $uuid => $widget) {
+    if (!is_array($widget) || ($widget['id'] ?? '') !== 'album_directory_browser') {
+      continue;
+    }
+    $widgets[$uuid]['id'] = 'media_directories_browser_widget';
+    $changed = TRUE;
+  }
+
+  if ($changed) {
+    $config->set('widgets', $widgets)->save();
+  }
+}

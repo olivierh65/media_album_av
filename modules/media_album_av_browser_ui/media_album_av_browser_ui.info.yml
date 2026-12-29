@@ -1,0 +1,11 @@
+name: 'Media Album AV - Browser UI (legacy)'
+description: 'Legacy Media Directories UI entity browser integration for Media Album AV. Requires the deprecated media_directories_ui and entity_browser modules.'
+type: module
+core_version_requirement: ^10 || ^11
+package: Custom
+dependencies:
+  - drupal:media
+  - drupal:node
+  - entity_browser:entity_browser
+  - media_directories:media_directories_ui
+  - media_album_av:media_album_av

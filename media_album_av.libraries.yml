@@ -43,15 +43,6 @@ album_check:
     theme:
       css/album_check.css: {}
 
-media-browser-album-context:
-  version: 1.0
-  js:
-    js/media-browser-album-context.js: {}
-  dependencies:
-    - core/drupal
-    - core/jquery
-    - core/drupalSettings
-
 export-auto-download:
   version: 1.2
   js:

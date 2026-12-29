@@ -1,0 +1,3 @@
+field.widget.settings.media_album_media_browser_vue:
+  type: field.widget.settings.media_directories_browser_widget
+  label: 'Media Album Media Browser (Vue.js) widget settings'
